@@ -165,7 +165,12 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
         || r.materials.len() > 32
         || r.bindings.is_empty()
         || r.bindings.len() > 2048
-        || r.prototypes.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
+        || r.prototypes.len() > crate::component_layout_analytic::MAX_ANALYTIC_BODIES
+        || r.prototypes
+            .iter()
+            .map(|p| p.instances.len())
+            .sum::<usize>()
+            > crate::component_layout_analytic::MAX_ANALYTIC_OCCURRENCES
         || r.groups.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
     {
         return Err(bad(
@@ -266,9 +271,6 @@ pub(crate) fn prepare(bytes: &[u8], cp_bytes: &[u8]) -> Result<Value> {
             );
         }
         commands.push(edit("group",json!({"op":"group","id":uid(&r.building_key,"group",&g.key),"name":g.key,"members":members})));
-    }
-    if commands.len() > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS {
-        return Err(bad("document edit batch limit"));
     }
     Ok(
         json!({"schema":"tomoai.reference-document-assembly-plan/1","source_checkpoint_sha256":r.checkpoint_sha256,"source_current_body_count":live.len(),
@@ -523,6 +525,40 @@ mod tests {
             json!([{"id":g["id"],"name":g["name"],"members":g["members"]}])
         );
     }
+    #[test]
+    fn logical_document_above_native_command_budget_uses_existing_atomic_carrier() {
+        let (cp, mut r) = fixture();
+        let count = crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS + 1;
+        r["prototypes"][0]["instances"] = json!((0..count)
+            .map(|i| json!({"key":format!("unit-{i}"),"translation_mm":[i*1000,0,0]}))
+            .collect::<Vec<_>>());
+        r["groups"][0]["members"] =
+            json!((0..count).map(|i| format!("unit-{i}")).collect::<Vec<_>>());
+        let plan = prepare(r.to_string().as_bytes(), &cp).unwrap();
+        assert!(
+            plan["batch"]["commands"].as_array().unwrap().len()
+                > crate::reference_runner::MAX_NATIVE_KERNEL_BATCH_COMMANDS
+        );
+        let physical = physical_batch(&plan, &cp, false).unwrap();
+        let commands = physical["commands"].as_array().unwrap();
+        assert_eq!(commands.len(), 4);
+        assert_eq!(commands[3]["edit"]["edit"]["operation"], "assemble_blocks");
+        assert_eq!(
+            commands[3]["edit"]["edit"]["blocks"][0]["instances"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+        assert_eq!(
+            commands[3]["edit"]["edit"]["groups"][0]["members"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+    }
+
     #[test]
     fn native_command_manifest_has_stable_material_prototype_instances_and_group() {
         let (cp, r) = fixture();

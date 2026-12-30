@@ -7,6 +7,10 @@ use crate::{
     dxf_prepared_pages::{PreparedDxfPagePin, PreparedDxfPages},
     dxf_sheet_registration::{load_inventory, InventoryPin},
     reference_runner::{digest_file, run_agent_draft, MAX_NATIVE_CHECKPOINT_BYTES},
+    source_resolution_policy::{
+        permits_source_structural_junction, SourceAssumption, SourceAssumptionBasis,
+        SourceResolutionMode,
+    },
     types::{ErrorCode, Fault, Result},
 };
 use serde::{Deserialize, Serialize};
@@ -78,6 +82,8 @@ pub struct ExplicitPlateRequest {
     pub selections: Vec<ExplicitPlateSelection>,
     #[serde(default)]
     pub architectural_datum_receipt: Option<SourceDatumPin>,
+    #[serde(default)]
+    pub source_resolution_mode: SourceResolutionMode,
 }
 type P = [i64; 2];
 fn xyz(v: &Value) -> Option<[f64; 3]> {
@@ -258,6 +264,18 @@ fn foundation_note(role: PlateRole, t: &str, elevation_unit: f64, top_mm: i64) -
     let (depth, nominal) = foundation_note_dimensions(role, t, elevation_unit)?;
     (nominal == top_mm).then_some(depth)
 }
+fn slab_annotation_layer(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    s.contains("\u{677f}\u{539a}")
+        || s.contains("\u{677f}\u{8bf4}\u{660e}")
+        || s.contains("\u{94a2}\u{7b4b}")
+        || lower.contains("thickness")
+        || lower.contains("rebar")
+        || lower.contains("reinforcement")
+        || lower.contains("fbar")
+        || lower.contains("zbar")
+        || lower.contains("downbar")
+}
 fn void_layer(s: &str) -> bool {
     let l = s.to_ascii_lowercase();
     l.contains("void")
@@ -289,6 +307,99 @@ fn label_rows<'a>(inv: &'a Value, bounds: [f64; 4], map: &Value) -> Vec<(P, &'a 
 /// not claim that independently generated full nominal beams and slabs have
 /// a non-overlapping joint material partition.
 pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
+    run_explicit_plate_request_inner(raw, None)
+}
+type PriorPlateMember = (
+    Value,
+    bool,
+    Vec<crate::component_layout_analytic::AnalyticShape>,
+);
+fn ordinary_prior_members(
+    supports: &[Value],
+    registration_sha: &str,
+) -> Result<Vec<PriorPlateMember>> {
+    use crate::component_layout_analytic::AnalyticShape;
+    let mut result = Vec::new();
+    for p in supports {
+        let path = PathBuf::from(
+            p["path"]
+                .as_str()
+                .ok_or_else(|| bad("explicit plate prior path"))?,
+        );
+        let d = read(
+            &path,
+            p["sha256"]
+                .as_str()
+                .ok_or_else(|| bad("explicit plate prior pin"))?,
+        )?;
+        let cp = path
+            .parent()
+            .ok_or_else(|| bad("explicit plate prior owner"))?
+            .join("native/document/master.checkpoint.json");
+        if d["native_geometry_written"] != true
+            || d["native_result"]["native_document"]["native_graph_verified"] != true
+            || digest_file(&cp, MAX_NATIVE_CHECKPOINT_BYTES as u64)?
+                != d["native_checkpoint_sha256"].as_str().unwrap_or("")
+        {
+            return Err(bad("explicit plate prior native checkpoint differs"));
+        }
+        let collection = read(
+            &path.parent().unwrap().join(
+                d["source_collection"]
+                    .as_str()
+                    .ok_or_else(|| bad("explicit plate prior collection"))?,
+            ),
+            d["source_collection_sha256"]
+                .as_str()
+                .ok_or_else(|| bad("explicit plate prior collection pin"))?,
+        )?;
+        let same = collection["registration_sha256"] == registration_sha;
+        let proof = &d["native_result"]["analytic_occurrence_proof"];
+        for row in d["accepted_component_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if row["native_binding_verified"] != true {
+                continue;
+            }
+            let mut shapes = Vec::new();
+            if proof["checkpoint_sha256"] == d["native_checkpoint_sha256"] {
+                for w in proof["actual_world_components"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| w["instance"] == row["native_instance_key"])
+                {
+                    if let Ok(shape) = serde_json::from_value::<AnalyticShape>(w["shape"].clone()) {
+                        shapes.push(shape);
+                    }
+                }
+            }
+            if shapes.is_empty() {
+                for b in row["actual_material_boxes_mm"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Ok(b) = serde_json::from_value::<[[i64; 3]; 2]>(b.clone()) {
+                        shapes.push(AnalyticShape::RectPrism {
+                            origin_mm: b[0],
+                            size_mm: std::array::from_fn(|k| b[1][k] - b[0][k]),
+                        });
+                    }
+                }
+            }
+            result.push((row.clone(), same, shapes));
+        }
+    }
+    Ok(result)
+}
+fn run_explicit_plate_request_inner(
+    raw: &[u8],
+    ordinary_prior: Option<&[PriorPlateMember]>,
+) -> Result<Value> {
+    use crate::component_layout_analytic::{shapes_overlap, AnalyticShape};
     let req: ExplicitPlateRequest = serde_json::from_value(
         crate::request::strict_json(raw).map_err(|_| bad("plate request JSON"))?,
     )
@@ -360,7 +471,11 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         .into_iter()
         .flatten()
         .filter_map(|r| {
-            let v = void_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""));
+            let layer = r["source_record_reference"]["layer"].as_str().unwrap_or("");
+            let v = void_layer(layer);
+            if !v && slab_annotation_layer(layer) {
+                return None;
+            }
             if !v
                 && r["semantic_candidates"] != json!(["slab"])
                 && !foundation_layer(r["source_record_reference"]["layer"].as_str().unwrap_or(""))
@@ -405,6 +520,8 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
     let mut rows = Vec::new();
     let mut pending = Vec::new();
     let mut levels = Vec::new();
+    let mut admitted_shapes = Vec::<AnalyticShape>::new();
+    let mut junctions = Vec::<Value>::new();
     for selection in &req.selections {
         let Some(scope) = inv["sheet_grid_scopes"]["sheet_grid_candidates"]
             .as_array()
@@ -416,6 +533,15 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                         role_foundation(s)
                     } else {
                         role_slab(s)
+                            || (req.source_resolution_mode.permits_autonomous_draft()
+                                && crate::dxf_component_draft::source_slabs::source_default(
+                                    &inv, s, true,
+                                )
+                                .is_some_and(|(_, e, _)| {
+                                    e["actual_source_global_default_top_notes"]
+                                        .as_array()
+                                        .is_some_and(|v| !v.is_empty())
+                                }))
                     }
             })
         else {
@@ -503,6 +629,10 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             continue;
         }
         let outer = rings.iter().filter(|r| !r.void).collect::<Vec<_>>();
+        let actual_global_default = (!selection.plate_role.foundation_scope()
+            && req.source_resolution_mode.permits_autonomous_draft())
+        .then(|| crate::dxf_component_draft::source_slabs::source_default(&inv, scope, true))
+        .flatten();
         let labels = label_rows(&inv, bounds, map);
         if selection.plate_role == PlateRole::GroundSlabSharedBoundaryConcept && outer.len() != 1 {
             pending.push(json!({"scope_id":selection.scope_id,"reason":"ground_slab_shared_boundary_not_unique"}));
@@ -590,6 +720,24 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                     }
                 }
             }
+            let mut global_default_evidence = None;
+            if heights.is_empty() && blockers.is_empty() {
+                if let Some((depth, ev, _)) = &actual_global_default {
+                    if ev["actual_source_global_default_top_notes"]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty())
+                    {
+                        heights.insert(
+                            *depth,
+                            ev["actual_source_notes"]
+                                .as_array()
+                                .cloned()
+                                .unwrap_or_default(),
+                        );
+                        global_default_evidence = Some(ev.clone());
+                    }
+                }
+            }
             if heights.len() != 1 || !blockers.is_empty() {
                 pending.push(json!({"scope_id":selection.scope_id,"source":outer_ring.source_ref,"reason":"plate_thickness_or_source_void_extent_unresolved","actual_thickness_labels":heights,"actual_conflicting_void_notes":blockers}));
                 continue;
@@ -619,6 +767,19 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             // not the layout building key. New foundation/ground roles must
             // not reuse the previously appended ordinary slab seed.
             let key = match selection.plate_role {
+                PlateRole::Slab if ordinary_prior.is_some() => {
+                    let pin = crate::agent_loop::hash(
+                        &serde_json::to_vec(&json!([
+                            req.source.source_sha256,
+                            selection.scope_id,
+                            selection.upper_level_key,
+                            outer_ring.source_ref,
+                            "explicit-slab-supplement"
+                        ]))
+                        .unwrap(),
+                    );
+                    format!("plate-supplement-{}", &pin[..16])
+                }
                 PlateRole::Slab => key,
                 PlateRole::FoundationRaft | PlateRole::GroundSlabSharedBoundaryConcept => {
                     let role = if selection.plate_role == PlateRole::FoundationRaft {
@@ -641,6 +802,78 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             };
             let group = format!("source-plate-level-{}", selection.upper_level_key);
             let profile = json!({"outer_mm":local(&outer_ring.points),"holes_mm":holes.iter().map(|r|local(&r.points)).collect::<Vec<_>>()});
+            if let Some(prior) = ordinary_prior {
+                let shape: AnalyticShape = match serde_json::from_value(
+                    json!({"kind":"planar_plate_prism","origin_mm":origin,"profile":profile,"depth_mm":depth}),
+                ) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        pending.push(json!({"source":outer_ring.source_ref,"reason":"explicit_source_profile_not_native_representable"}));
+                        continue;
+                    }
+                };
+                let Ok(bounds) = shape.nominal_bounds() else {
+                    pending.push(json!({"source":outer_ring.source_ref,"reason":"explicit_source_profile_not_native_representable"}));
+                    continue;
+                };
+                let mut blocked = Vec::new();
+                let mut local_junctions = Vec::new();
+                for (other, same, shapes) in prior {
+                    let ob = serde_json::from_value::<[[i64; 3]; 2]>(
+                        other["nominal_world_bounds_mm"].clone(),
+                    )
+                    .ok();
+                    if ob.is_some_and(|b| !crate::dxf_component_draft::box_overlap(bounds, b)) {
+                        continue;
+                    }
+                    let overlap = if shapes.is_empty() {
+                        None
+                    } else {
+                        shapes
+                            .iter()
+                            .map(|v| shapes_overlap(shape, *v))
+                            .collect::<Result<Vec<_>>>()
+                            .ok()
+                            .map(|v| v.into_iter().any(|x| x))
+                    };
+                    if overlap == Some(false) {
+                        continue;
+                    }
+                    let role = other["class"].as_str().unwrap_or("");
+                    // A plate and actual beam at its authored top, or a
+                    // column whose real endpoint meets/enters the slab,
+                    // are ordinary same-source structural junctions.
+                    let at_slab = ob.is_some_and(|b| match role {
+                        "beam" => b[1][2] == top_mm,
+                        "column" => {
+                            (z..=top_mm).contains(&b[1][2]) || (z..=top_mm).contains(&b[0][2])
+                        }
+                        "wall" => b[1][2] == top_mm || b[1][2] == z,
+                        _ => false,
+                    });
+                    let actual = *same && at_slab && other["source_id"] == req.source.source_id;
+                    if permits_source_structural_junction(
+                        req.source_resolution_mode,
+                        "slab",
+                        role,
+                        actual,
+                    ) {
+                        local_junctions.push(json!({"kind":"source_supported_nominal_structural_junction","source_plate":outer_ring.source_ref,"prior_component_id":other["component_id"],"actual_positive_material_intersection":overlap,"exact_intersection_verified":overlap.is_some(),"measurement_verified":false,"structural_support_verified":false}));
+                    } else {
+                        blocked.push(json!({"prior_component_id":other["component_id"],"prior_role":role,"actual_positive_material_intersection":overlap}));
+                    }
+                }
+                if !blocked.is_empty()
+                    || admitted_shapes
+                        .iter()
+                        .any(|v| !matches!(shapes_overlap(shape, *v), Ok(false)))
+                {
+                    pending.push(json!({"source":outer_ring.source_ref,"reason":"explicit_source_plate_already_covered_or_conflicting_material","actual_prior_material_candidates":blocked}));
+                    continue;
+                }
+                admitted_shapes.push(shape);
+                junctions.extend(local_junctions);
+            }
             prototypes.push(json!({"key":key,"local_min_mm":[0,0,0],"extent_mm":[hi[0]-lo[0],hi[1]-lo[1],depth],"parts":[{"key":"plate","role":"floor","material":"nominal","repeats":[],"basis":"explicit_concept_assumption","photo_region_note":"Actual registered closed source plate and explicit inner void loops with source label thickness. Gross nominal material, joint ownership not yet partitioned.","shape":{"kind":"planar_plate_prism","origin_mm":[0,0,0],"profile":profile,"depth_mm":depth}}],"protected_voids":[]}));
             instances.push(json!({"key":key,"prototype":key,"group":group,"origin_mm":origin}));
             levels.push(json!({"level_group":group,"elevation_mm":mm(selection.owner_nominal_level_m),"basis":"owner_nominal_source_level"}));
@@ -660,7 +893,15 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                 ]))
                 .unwrap(),
             );
-            let id = if selection.plate_role.foundation_scope() {
+            let same_scope_repeated = req
+                .selections
+                .iter()
+                .filter(|s| {
+                    s.scope_id == selection.scope_id && s.plate_role == selection.plate_role
+                })
+                .count()
+                > 1;
+            let id = if selection.plate_role.foundation_scope() || same_scope_repeated {
                 crate::agent_loop::hash(
                     &serde_json::to_vec(&json!([
                         id,
@@ -674,6 +915,18 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
             };
             rows.push(json!({"component_id":id,"class":"slab","source_id":req.source.source_id,"source_scope_id":selection.scope_id,"source_segment_references":refs,"actual_source_plate_outer":outer_ring.source_ref,"actual_source_void_loops":holes.iter().map(|r|json!({"source":r.source_ref,"nominal_ring_mm":r.points})).collect::<Vec<_>>(),
                 "actual_source_thickness_labels":thickness_labels,"actual_excluded_void_or_no_slab_notes":labels.iter().filter(|(p,l)|!in_material(*p)&&no_slab.is_match(l["native_row"]["display_text"].as_str().unwrap_or(""))).map(|(_,l)|*l).collect::<Vec<_>>(),"actual_source_top_level":top,"nominal_source_plate_profile_mm":{"outer":outer_ring.points,"holes":holes.iter().map(|r|&r.points).collect::<Vec<_>>()},"nominal_source_area_twice_mm2":area.to_string(),"nominal_thickness_mm":depth,"nominal_world_bounds_mm":[origin,[hi[0],hi[1],top_mm]],"native_instance_key":key,"native_prototype_key":key,"native_part_count":1,"actual_material_boxes_mm":[],"ifc_geometry_profile":"cardinal_facets","level_group":group,"nominal_level_elevation_mm":mm(selection.owner_nominal_level_m),"vertical_dimension_basis":"actual_explicit_source_slab_thickness_and_structural_top","gross_plate_material":true,"joint_material_partition_verified":false,"semantic_verified":false}));
+            if !selection.plate_role.foundation_scope() {
+                let row = rows.last_mut().expect("plate component");
+                row["ifc_geometry_profile"] = json!("planar_facets");
+                row["source_level_key"] = json!(selection.upper_level_key);
+                if let Some(ev) = global_default_evidence {
+                    let assumption=SourceAssumption::new(req.source_resolution_mode,SourceAssumptionBasis::SourceSupportedInference,
+                        vec![row["actual_source_plate_outer"].clone(),ev.clone()],
+                        "The actual closed source slab outline preserves its authored holes. The registered structural plan explicitly declares the global slab thickness and top baseline; no local thickness or void contradiction was identified. This is an editable nominal design, not measured or structurally certified.".into());
+                    row["actual_global_plate_default_evidence"] = ev;
+                    row["source_assumptions"] = json!([assumption]);
+                }
+            }
             if selection.plate_role.foundation_scope() {
                 let row = rows.last_mut().expect("plate component");
                 let is_raft = selection.plate_role == PlateRole::FoundationRaft;
@@ -689,7 +942,14 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
                 if !is_raft {
                     row["source_boundary_assumption"] =
                         json!("shared_foundation_plan_outline_concept_not_source_verified");
-                    row["requires_architect_confirmation"] = json!(true);
+                    row["requires_architect_confirmation"] =
+                        json!(!req.source_resolution_mode.permits_autonomous_draft());
+                    let assumption=SourceAssumption::new(req.source_resolution_mode,SourceAssumptionBasis::SharedRegisteredPlanOutline,
+                        std::iter::once(row["actual_source_plate_outer"].clone())
+                        .chain(row["actual_source_thickness_labels"].as_array().into_iter().flatten().cloned()).collect(),
+                        "Ground slab thickness and structural top are source-bound; the same registered foundation plan outline is used as the nominal ground slab boundary because an independent slab outline is not established.".into());
+                    row["source_resolution_mode"] = json!(req.source_resolution_mode);
+                    row["source_assumptions"] = json!([assumption]);
                 }
                 // Independently located matching thickness/top notes, not
                 // used to invent a second plan outline.
@@ -711,6 +971,12 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         }
     }
     if rows.is_empty() {
+        if ordinary_prior.is_some() {
+            fs::create_dir(&req.out).map_err(|_| bad("explicit slab outcome directory"))?;
+            let result = json!({"schema":"tomoai.dxf-component-draft/1","state":"no_additional_actual_explicit_source_plate","native_geometry_written":false,"append_eligible":false,"accepted_component_candidates":[],"unresolved_component_candidates":pending});
+            save(&req.out.join("component-draft.json"), &result)?;
+            return Ok(result);
+        }
         return Err(bad("no actual explicit source plate candidate"));
     }
     fs::create_dir(&req.out).map_err(|_| bad("plate output directory"))?;
@@ -812,9 +1078,77 @@ pub fn run_explicit_plate_request(raw: &[u8]) -> Result<Value> {
         row["native_occurrences"] = json!([{"source_body_id":body["id"],"object_id":object["id"],"instance_path":[instance["id"]],"definition_id":definition["id"],"metre_transform":instance["metre_transform"],"logical_part_role":"material_part"}]);
         row["native_binding_verified"] = json!(true);
     }
-    let result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-plate-witness.json","source_collection_sha256":witness_sha,"source_inventories":[req.source],"level_elevations_mm":levels,"accepted_component_candidates":rows,"unresolved_component_candidates":pending,"native_geometry_written":true,"native_checkpoint_sha256":cp_sha,"native_result":native,"measurement_verified":false,"physical_registration_verified":false,"joint_material_partition_verified":false,"append_eligible":false,"provider_calls":0});
+    let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"source-plate-witness.json","source_collection_sha256":witness_sha,"source_inventories":[req.source],"level_elevations_mm":levels,"accepted_component_candidates":rows,"unresolved_component_candidates":pending,"native_geometry_written":true,"native_checkpoint_sha256":cp_sha,"native_result":native,"measurement_verified":false,"physical_registration_verified":false,"joint_material_partition_verified":false,"append_eligible":false,"provider_calls":0});
+    let assumptions = result["accepted_component_candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|r| {
+            r["source_assumptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .cloned()
+        })
+        .collect::<Vec<_>>();
+    if !assumptions.is_empty() {
+        result["source_resolution_mode"] = json!(req.source_resolution_mode);
+        result["source_assumptions"] = json!(assumptions);
+    }
+    if ordinary_prior.is_some() {
+        result["append_eligible"] = json!(req.source_resolution_mode.permits_autonomous_draft());
+        result["source_resolution_mode"] = json!(req.source_resolution_mode);
+        result["actual_reasonable_structural_junction_count"] = json!(junctions.len());
+        result["design_confirmation_notices"] = json!(junctions);
+        result["native_geometry_admitted_to_isolated_draft"] = json!(true);
+    }
     save(&req.out.join("component-draft.json"), &result)?;
     Ok(result)
+}
+/// Existing horizontal source selections are the only authority for this
+/// distinct exact polygon supplement. The model supplies no new coordinates.
+pub(crate) fn ordinary_explicit_plate_request(
+    slab: &Value,
+    supports: &[Value],
+) -> Result<Option<Value>> {
+    if !SourceResolutionMode::from_request(slab)?.permits_autonomous_draft() {
+        return Ok(None);
+    }
+    let s = &slab["scoped_registration"];
+    let Some(source) = s["inventories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["source_id"] == "structural")
+    else {
+        return Ok(None);
+    };
+    let selections=s["selections"].as_array().into_iter().flatten().filter(|r|r["allowed_classes"]==json!(["slab"])).map(|v|json!({"scope_id":v["sheet_grid_candidate_id"],"upper_level_key":v["vertical_level_binding"]["upper_level_key"],"owner_nominal_level_m":v["owner_nominal_level_m"]})).collect::<Vec<_>>();
+    if selections.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        json!({"schema":"tomoai.dxf-explicit-source-plate-request/1","source":source,"registration":s["registration"],"registration_sha256":s["registration_sha256"],"level_table":s["level_table_receipt"]["path"],"level_table_sha256":s["level_table_receipt"]["sha256"],"native":slab["native"],"native_sha256":slab["native_sha256"],"allow_isolated_draft":true,"source_resolution_mode":"autonomous_complete","selections":selections,"ordinary_support_component_receipts":supports}),
+    ))
+}
+pub(crate) fn run_ordinary_explicit_plate_stage(mut request: Value, out: &Path) -> Result<Value> {
+    let prior = ordinary_prior_members(
+        request["ordinary_support_component_receipts"]
+            .as_array()
+            .ok_or_else(|| bad("explicit plate prior members"))?,
+        request["registration_sha256"]
+            .as_str()
+            .ok_or_else(|| bad("explicit plate registration pin"))?,
+    )?;
+    request
+        .as_object_mut()
+        .unwrap()
+        .remove("ordinary_support_component_receipts");
+    request["out"] = json!(out);
+    run_explicit_plate_request_inner(
+        &serde_json::to_vec(&request).map_err(|_| bad("explicit plate request encoding"))?,
+        Some(&prior),
+    )
 }
 fn foundation_owner_pair(
     datum_path: &Path,
@@ -953,16 +1287,18 @@ pub(crate) fn run_foundation_stage(
     out: &Path,
     supports: &[Value],
 ) -> Result<Value> {
+    let mode = SourceResolutionMode::from_request(&request)?;
+    let registration_sha = request["registration_sha256"].clone();
     request["out"] = json!(out);
     let mut draft = run_explicit_plate_request(
         &serde_json::to_vec(&request).map_err(|_| bad("foundation request encoding"))?,
     )?;
-    if draft["accepted_component_candidates"]
+    let is_ground = draft["accepted_component_candidates"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|r| r["actual_plate_role"] != "foundation_raft")
-    {
+        .all(|r| r["actual_plate_role"] == "ground_slab_shared_boundary_concept");
+    if is_ground && !mode.permits_autonomous_draft() {
         return Ok(draft);
     }
     let mut prior = Vec::new();
@@ -989,13 +1325,50 @@ pub(crate) fn run_foundation_stage(
         {
             return Err(bad("foundation prior native stage differs"));
         }
-        prior.extend(
-            d["accepted_component_candidates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .cloned(),
-        );
+        let collection = if mode.permits_autonomous_draft() {
+            let owner = path
+                .parent()
+                .ok_or_else(|| bad("source material collection owner"))?;
+            Some(read(
+                &owner.join(
+                    d["source_collection"]
+                        .as_str()
+                        .ok_or_else(|| bad("source material collection"))?,
+                ),
+                d["source_collection_sha256"]
+                    .as_str()
+                    .ok_or_else(|| bad("source material collection pin"))?,
+            )?)
+        } else {
+            None
+        };
+        let same_registration = collection
+            .as_ref()
+            .is_some_and(|c| c["registration_sha256"] == registration_sha);
+        for row in d["accepted_component_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let mut actual_shapes = Vec::new();
+            let proof = &d["native_result"]["analytic_occurrence_proof"];
+            if proof["checkpoint_sha256"] == d["native_checkpoint_sha256"] {
+                for w in proof["actual_world_components"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| w["instance"] == row["native_instance_key"])
+                {
+                    if let Ok(shape) = serde_json::from_value::<
+                        crate::component_layout_analytic::AnalyticShape,
+                    >(w["shape"].clone())
+                    {
+                        actual_shapes.push(shape);
+                    }
+                }
+            }
+            prior.push((row.clone(), same_registration, actual_shapes));
+        }
     }
     let mut admitted = true;
     let mut conflicts = Vec::new();
@@ -1019,27 +1392,87 @@ pub(crate) fn run_foundation_stage(
             admitted = false;
             continue;
         };
-        for other in &prior {
-            let Ok(ob) = serde_json::from_value::<crate::dxf_component_draft::SolidBox>(
-                other["nominal_world_bounds_mm"].clone(),
-            ) else {
-                admitted = false;
-                continue;
-            };
+        let plate_shape: crate::component_layout_analytic::AnalyticShape = serde_json::from_value(
+            draft["native_result"]["analytic_occurrence_proof"]["actual_world_components"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|w| w["instance"] == row["native_instance_key"])
+                .ok_or_else(|| bad("actual source plate shape"))?["shape"]
+                .clone(),
+        )
+        .map_err(|_| bad("actual source plate shape"))?;
+        for (other, same_registration, analytic_shapes) in &prior {
+            let ob: crate::dxf_component_draft::SolidBox =
+                match serde_json::from_value(other["nominal_world_bounds_mm"].clone()) {
+                    Ok(b) => b,
+                    Err(_) if !analytic_shapes.is_empty() => {
+                        let mut all = analytic_shapes.iter().map(|s| s.nominal_bounds());
+                        let mut b = all.next().unwrap()?;
+                        for r in all {
+                            let r = r?;
+                            for k in 0..3 {
+                                b[0][k] = b[0][k].min(r[0][k]);
+                                b[1][k] = b[1][k].max(r[1][k]);
+                            }
+                        }
+                        b
+                    }
+                    Err(_) => {
+                        admitted = false;
+                        continue;
+                    }
+                };
             if crate::dxf_component_draft::box_overlap(b, ob) {
                 let parts = serde_json::from_value::<Vec<crate::dxf_component_draft::SolidBox>>(
                     other["actual_material_boxes_mm"].clone(),
                 )
                 .unwrap_or_default();
-                if parts.is_empty()
-                    || cells.iter().any(|a| {
+                let overlapping = if !parts.is_empty() {
+                    Some(cells.iter().any(|a| {
                         parts
                             .iter()
                             .any(|p| crate::dxf_component_draft::box_overlap(*a, *p))
-                    })
-                {
-                    admitted = false;
-                    conflicts.push(json!({"foundation_component_id":row["component_id"],"prior_component_id":other["component_id"],"prior_material_clearance_unresolved_or_overlapping":true}));
+                    }))
+                } else if !analytic_shapes.is_empty() {
+                    analytic_shapes
+                        .iter()
+                        .map(|v| crate::component_layout_analytic::shapes_overlap(plate_shape, *v))
+                        .collect::<Result<Vec<_>>>()
+                        .ok()
+                        .map(|r| r.into_iter().any(|v| v))
+                } else {
+                    None
+                };
+                if overlapping != Some(false) {
+                    // Same registered physical level + actual member role is
+                    // needed to recognize a typical structural junction.
+                    let same_floor =
+                        other["nominal_level_elevation_mm"] == row["nominal_level_elevation_mm"];
+                    let actual_junction = *same_registration
+                        && same_floor
+                        && other["native_binding_verified"] == true
+                        && (other["source_id"] == row["source_id"]
+                            || (other["class"] == "stair"
+                                && other["native_family_relation"]["source_datums"]
+                                    ["lower_elevation_mm"]
+                                    == row["architectural_datum_evidence"]
+                                        ["architectural_elevation_mm"]));
+                    let ordinary = permits_source_structural_junction(
+                        mode,
+                        "slab",
+                        other["class"].as_str().unwrap_or(""),
+                        actual_junction,
+                    );
+                    if ordinary {
+                        notices.push(json!({"kind":"source_supported_nominal_structural_junction","classification":"reasonable_architectural_connection",
+                            "foundation_component_id":row["component_id"],"prior_component_id":other["component_id"],
+                            "actual_positive_material_intersection":overlapping,"exact_intersection_verified":overlapping.is_some(),"requires_architect_confirmation":false,
+                            "measurement_verified":false,"structural_support_verified":false,"action":"retain_source_derived_editable_members_and_nominal_connection"}));
+                    } else {
+                        admitted = false;
+                        conflicts.push(json!({"foundation_component_id":row["component_id"],"prior_component_id":other["component_id"],"prior_material_clearance_unresolved_or_overlapping":true}));
+                    }
                 }
             }
             if other["class"] == "column"
@@ -1056,7 +1489,17 @@ pub(crate) fn run_foundation_stage(
         }
     }
     draft["append_eligible"] = json!(admitted);
-    draft["actual_foundation_material_clearance_verified"] = json!(admitted);
+    let ordinary_junctions = notices
+        .iter()
+        .filter(|v| v["kind"] == "source_supported_nominal_structural_junction")
+        .count();
+    draft["actual_foundation_material_clearance_verified"] =
+        json!(admitted && ordinary_junctions == 0);
+    if is_ground || ordinary_junctions > 0 {
+        draft["source_resolution_mode"] = json!(mode);
+        draft["actual_reasonable_structural_junction_count"] = json!(ordinary_junctions);
+        draft["native_geometry_admitted_to_isolated_draft"] = json!(admitted);
+    }
     draft["actual_foundation_material_conflicts"] = json!(conflicts);
     draft["design_confirmation_notices"] = json!(notices);
     // The gross witness stays immutable; this disposition is part of the
@@ -1117,6 +1560,53 @@ mod tests {
         assert_eq!(actual["joint_material_partition_verified"], false);
         assert_eq!(digest_file(&source_request, u64::MAX).unwrap(), original);
         assert_eq!(digest_file(&source.drawing, u64::MAX).unwrap(), before);
+    }
+    #[test]
+    #[ignore = "actual retained source closed L profile and hole; real native stage then progressive append"]
+    fn actual_ordinary_explicit_plate_native_append() {
+        let request = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_SLAB_REQUEST").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_PLATE_OUT").unwrap());
+        let pin = digest_file(&request, u64::MAX).unwrap();
+        let mut slab = read(&request, &pin).unwrap();
+        slab["source_resolution_mode"] = json!("autonomous_complete");
+        let supports = std::env::var_os("TOMOAI_ACTUAL_EXPLICIT_PLATE_SUPPORTS")
+            .map(|p| serde_json::from_slice::<Vec<Value>>(&fs::read(p).unwrap()).unwrap())
+            .unwrap_or_default();
+        let req = ordinary_explicit_plate_request(&slab, &supports)
+            .unwrap()
+            .unwrap();
+        fs::create_dir(&out).unwrap();
+        let stage = out.join("plate");
+        let d = run_ordinary_explicit_plate_stage(req, &stage).unwrap();
+        assert_eq!(d["native_geometry_written"], true);
+        assert_eq!(d["append_eligible"], true);
+        assert!(d["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["nominal_source_plate_profile_mm"]["outer"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 4
+                && r["native_binding_verified"] == true));
+        let receipt = stage.join("component-draft.json");
+        let mut append = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":slab["native"],"native_sha256":slab["native_sha256"],"out":out.join("append"),"stages":[{"component_draft_path":receipt,"component_draft_sha256":digest_file(&receipt,u64::MAX).unwrap(),"checkpoint_path":stage.join("native/document/master.checkpoint.json"),"checkpoint_sha256":d["native_checkpoint_sha256"]}]});
+        if let Some(p) = std::env::var_os("TOMOAI_ACTUAL_EXPLICIT_PLATE_PRIOR") {
+            let p = PathBuf::from(p);
+            append["prior"] =
+                json!({"receipt_path":p,"receipt_sha256":digest_file(&p,u64::MAX).unwrap()});
+        }
+        let a = crate::dxf_progressive_append::run_append_request(
+            &serde_json::to_vec(&append).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(a["native_graph_verified"], true);
+        assert!(
+            a["logical_component_count"].as_u64().unwrap()
+                >= d["accepted_component_candidates"].as_array().unwrap().len() as u64
+        );
+        assert_eq!(digest_file(&request, u64::MAX).unwrap(), pin);
     }
     #[test]
     fn explicit_raft_and_ground_slab_notes_are_distinct() {
@@ -1248,6 +1738,97 @@ mod tests {
             actual["logical_component_count"].as_u64().unwrap(),
             before["logical_component_count"].as_u64().unwrap()
                 + raft["accepted_component_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .len() as u64
+        );
+        assert_eq!(digest_file(&beam, u64::MAX).unwrap(), bp);
+        assert_eq!(digest_file(&datum, u64::MAX).unwrap(), dp);
+        assert_eq!(digest_file(&prior, u64::MAX).unwrap(), pp);
+    }
+    #[test]
+    #[ignore = "actual retained source autonomous ground slab appended to source-bound building including stair"]
+    fn actual_retained_autonomous_ground_slab_append() {
+        let beam = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_BEAM_REQUEST").unwrap());
+        let datum = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FOUNDATION_DATUMS").unwrap());
+        let prior = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_AUTO_GROUND_PRIOR").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_AUTO_GROUND_OUT").unwrap());
+        let bp = digest_file(&beam, u64::MAX).unwrap();
+        let dp = digest_file(&datum, u64::MAX).unwrap();
+        let pp = digest_file(&prior, u64::MAX).unwrap();
+        let b = read(&beam, &bp).unwrap();
+        let before = read(&prior, &pp).unwrap();
+        let s = &b["scoped_registration"];
+        let source = s["inventories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["source_id"] == "structural")
+            .unwrap();
+        let path = |v: &Value| PathBuf::from(v.as_str().unwrap());
+        let native = path(&b["native"]);
+        let sha = b["native_sha256"].as_str().unwrap();
+        let mut req = foundation_stage_request(
+            source,
+            &path(&s["registration"]),
+            s["registration_sha256"].as_str().unwrap(),
+            &path(&s["level_table_receipt"]["path"]),
+            s["level_table_receipt"]["sha256"].as_str().unwrap(),
+            &datum,
+            &dp,
+            &native,
+            sha,
+            PlateRole::GroundSlabSharedBoundaryConcept,
+        )
+        .unwrap()
+        .unwrap();
+        let supports = before["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| json!({"path":v["component_draft_path"],"sha256":v["component_draft_sha256"]}))
+            .collect::<Vec<_>>();
+        fs::create_dir(&out).unwrap();
+        let strict = run_foundation_stage(req.clone(), &out.join("strict"), &supports).unwrap();
+        assert_eq!(strict["append_eligible"], false);
+        assert_eq!(
+            strict["source_assumptions"][0]["disposition"],
+            "isolated_review_proposal"
+        );
+        req["source_resolution_mode"] = json!("autonomous_complete");
+        let stage = out.join("autonomous");
+        let ground = run_foundation_stage(req, &stage, &supports).unwrap();
+        assert_eq!(ground["append_eligible"], true);
+        assert_eq!(ground["native_geometry_admitted_to_isolated_draft"], true);
+        assert_eq!(
+            ground["source_assumptions"][0]["disposition"],
+            "autonomous_isolated_draft"
+        );
+        assert_eq!(
+            ground["source_assumptions"][0]["measurement_verified"],
+            false
+        );
+        assert_eq!(
+            ground["accepted_component_candidates"][0]["source_boundary_verified"],
+            false
+        );
+        assert_eq!(
+            ground["accepted_component_candidates"][0]["native_part_count"],
+            1
+        );
+        let receipt = stage.join("component-draft.json");
+        let append = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":sha,"out":out.join("append"),
+            "prior":{"receipt_path":prior,"receipt_sha256":pp},"stages":[{"component_draft_path":receipt,"component_draft_sha256":digest_file(&receipt,u64::MAX).unwrap(),"checkpoint_path":stage.join("native/document/master.checkpoint.json"),"checkpoint_sha256":ground["native_checkpoint_sha256"]}]});
+        let actual = crate::dxf_progressive_append::run_append_request(
+            &serde_json::to_vec(&append).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(actual["source_stages_unchanged"], true);
+        assert_eq!(actual["native_graph_verified"], true);
+        assert_eq!(
+            actual["logical_component_count"].as_u64().unwrap(),
+            before["logical_component_count"].as_u64().unwrap()
+                + ground["accepted_component_candidates"]
                     .as_array()
                     .unwrap()
                     .len() as u64

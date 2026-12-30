@@ -361,7 +361,10 @@ pub fn capture_local_preview_with_spec(
         return Err(error(ErrorCode::Stale, "capture input pin changed"));
     }
     let c: Value = serde_json::from_slice(&bytes).map_err(|_| bad("invalid native checkpoint"))?;
-    if c["schema"] != "tomo.session-history/4" || c["revision"].as_u64() != Some(revision) {
+    let codec = c["schema"].as_str().unwrap_or("");
+    if !matches!(codec, "tomo.session-history/4" | "tomo.session-history/7")
+        || c["revision"].as_u64() != Some(revision)
+    {
         return Err(bad("capture native revision or schema"));
     }
     let dir = fresh_dir(out)?;
@@ -391,6 +394,21 @@ pub fn capture_local_preview_with_spec(
         fs::set_permissions(&carrier, fs::Permissions::from_mode(0o500))
             .map_err(|_| unknown("renderer stage permissions"))?;
     }
+    let context_pin = if codec == "tomo.session-history/7" {
+        let projection = dir.join("checkpoint-context.json");
+        crate::reference_runner::native_checkpoint_context::read_current_context(
+            &carrier,
+            renderer_pin,
+            &cp_copy,
+            checkpoint_pin,
+            revision,
+            codec,
+            &projection,
+        )?;
+        Some(digest_file(&projection, MAX_CP)?)
+    } else {
+        None
+    };
     let width = spec.width.to_string();
     let height = spec.height.to_string();
     let png_limit = if spec == NativePreviewSpec::default() {
@@ -535,6 +553,10 @@ pub fn capture_local_preview_with_spec(
         return Err(unknown("render input changed after process"));
     }
     let mut c = json!({"schema":"tomoai.native-preview/1","checkpoint_sha256":checkpoint_pin,"renderer_sha256":renderer_pin,"revision":revision,"occurrence_count":expected_visible,"report_sha256":sha(&report),"png_sha256":sha(&png),"png_bytes":png.len(),"width":w,"height":h,"started_sha256":sha(&started_bytes),"invocation_argv_sha256":sha(&argv),"actual_carrier_started":true,"native_render_elapsed_ms":process_elapsed_ms,"execution_authorized":false,"per_view_camera_verified":false,"semantic_visual_match_verified":false,"model_egress_authorized":false,"project_write_authorized":false});
+    if let Some(pin) = context_pin {
+        c["native_checkpoint_schema"] = json!(codec);
+        c["native_checkpoint_context_sha256"] = json!(pin);
+    }
     if spec != NativePreviewSpec::default() {
         c["view"] = json!(spec.view);
     }

@@ -5,7 +5,7 @@ mod dimensions;
 #[path = "dxf_orthogonal_profile.rs"]
 mod orthogonal;
 #[path = "dxf_source_slabs.rs"]
-mod source_slabs;
+pub(crate) mod source_slabs;
 use crate::{
     component_layout::prepare_component_layout,
     types::{ErrorCode, Fault, Result},
@@ -42,6 +42,52 @@ struct Request {
     /// When selected, keep thin-symbol-only window candidates in source review.
     #[serde(default)]
     adjustable_window_sill_actual_jamb_only: bool,
+    #[serde(default)]
+    source_resolution_mode: crate::source_resolution_policy::SourceResolutionMode,
+}
+// Actual admitted source openings use a singleton semantic candidate; the
+// optional class is emitted by some derived proposals only.
+fn source_opening_candidate_matches_prior_role(opening: &Value, prior: &Value) -> bool {
+    matches!(
+        prior["class"].as_str(),
+        Some("door" | "window" | "curtain_wall")
+    ) && opening["semantic_candidates"] == json!([prior["class"]])
+        && (opening["class"].is_null() || opening["class"] == prior["class"])
+}
+// A nominal prior applies only to an explicitly ordinary scheduled window,
+// not a curtain wall, full-height glazing, or an unclassified symbol.
+fn autonomous_ordinary_window_sill(row: &Value) -> Option<i64> {
+    let schedule = &row["source_schedule"];
+    let types = schedule["actual_source_rows"].as_array()?;
+    let ordinary = |r: &Value| {
+        let Some(t) = r["actual_type_label"]["native_row"]["display_text"].as_str() else {
+            return false;
+        };
+        matches!(
+            t.trim().to_lowercase().as_str(),
+            "普通窗"
+                | "平开窗"
+                | "推拉窗"
+                | "ordinary window"
+                | "casement window"
+                | "sliding window"
+        )
+    };
+    (row["class"] == "window"
+        && row["reason"] == "window_sill_not_resolved_from_source_note_and_code"
+        && row["direct_source_mark_unique_jamb_pair"] == true
+        && row["actual_opening_footprint_basis"] == "actual_source_wall_jamb_pair"
+        && row["actual_wall_jamb_references"]
+            .as_array()
+            .is_some_and(|v| v.len() == 2)
+        && schedule["state"] == "consistent_source_schedule"
+        && schedule["sill_conflicting"] == false
+        && schedule["sill_mm"].is_null()
+        && schedule["width_mm"].as_i64().is_some_and(|v| v > 0)
+        && schedule["height_mm"].as_i64().is_some_and(|v| v > 0)
+        && !types.is_empty()
+        && types.iter().all(ordinary))
+    .then_some(900)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1097,8 +1143,17 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             prior_wall_trim_cells.extend(crate::dxf_source_joint_material::envelope_plate_cells(
                 &actual_support_receipts,
             )?);
+            let autonomous_wall_supplement = req.source_resolution_mode.permits_autonomous_draft()
+                && selected.selections.iter().all(|s| {
+                    s.derive_source_opening_adjacent_wall_faces && s.allowed_classes == ["wall"]
+                });
             for c in &accepted_supports {
-                if !matches!(c["class"].as_str(),Some("column"|"beam"|"slab")) ||
+                let incumbent_envelope = autonomous_wall_supplement
+                    && matches!(
+                        c["class"].as_str(),
+                        Some("wall" | "door" | "window" | "curtain_wall")
+                    );
+                if !(incumbent_envelope || matches!(c["class"].as_str(),Some("column"|"beam"|"slab"))) ||
                     c["material_join_basis"]!="preserve_receiving_component_cross_section_and_trim_lower_priority_rectangular_material" {
                     continue;
                 }
@@ -1271,7 +1326,12 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         .flatten()
                         .cloned()
                         .collect::<Vec<_>>();
-                    if let Some(sill) = req.adjustable_window_sill_concept_mm {
+                    let autonomous_sill = req.source_resolution_mode.permits_autonomous_draft()
+                        && req.adjustable_window_sill_concept_mm.is_none();
+                    if let Some(sill) = req
+                        .adjustable_window_sill_concept_mm
+                        .or(autonomous_sill.then_some(900))
+                    {
                         if sill < 0 {
                             return Err(bad("adjustable nominal window sill must be nonnegative"));
                         }
@@ -1283,6 +1343,16 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                                 r["reason"] == "window_sill_not_resolved_from_source_note_and_code"
                                     && r["rough_opening_footprint_xy_m"].is_array()
                                     && r["nominal_exact_cardinal_rectangle_xy_m"].is_array()
+                                    && (!autonomous_sill
+                                        || autonomous_ordinary_window_sill(r) == Some(sill))
+                                    && (!autonomous_sill
+                                        || !sel.source_window_sill_bindings.iter().any(|b| {
+                                            r["actual_instance_label"]["native_row"]["source"]
+                                                == b.source_record
+                                                && r["actual_instance_label"]["native_row"]
+                                                    ["occurrence_path"]
+                                                    == json!(b.occurrence_path)
+                                        }))
                                     && (!req.adjustable_window_sill_actual_jamb_only
                                         || r["actual_opening_footprint_basis"]
                                             == "actual_source_wall_jamb_pair")
@@ -1309,6 +1379,16 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                             c["opening_height_mm"] = json!(height);
                             c["opening_sill_offset_mm"] = json!(sill);
                             c["opening_vertical_evidence"] = json!({"basis":"explicit_adjustable_concept_window_sill_not_source_verified","nominal_sill_mm":sill,"measurement_verified":false,"requires_architect_confirmation":true});
+                            if autonomous_sill {
+                                let assumption = crate::source_resolution_policy::SourceAssumption::new(
+                                    req.source_resolution_mode,
+                                    crate::source_resolution_policy::SourceAssumptionBasis::ArchitecturalNominalPrior,
+                                    vec![candidate["actual_instance_label"].clone(), candidate["actual_wall_jamb_references"].clone(), candidate["source_schedule"].clone()],
+                                    format!("Editable nominal ordinary-window sill {sill} mm above finished floor; source sill absent, not measured."),
+                                );
+                                c["opening_vertical_evidence"]["source_assumption"] =
+                                    json!(assumption);
+                            }
                             c["semantic_verified"] = json!(false);
                             c["measurement_verified"] = json!(false);
                             design_confirmation_notices.push(json!({"kind":"adjustable_window_sill_concept","classification":"evidence_insufficient","source_component_candidate_id":c["component_candidate_id"],"actual_source_schedule":candidate["source_schedule"],"actual_instance_label":candidate["actual_instance_label"],"nominal_sill_mm":sill,"actual_sill_verified":false,"requires_architect_confirmation":true}));
@@ -1355,14 +1435,20 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                             .flatten()
                             .filter(|row| {
                                 let label = &row["actual_instance_label"]["native_row"];
-                                !sel.source_window_sill_bindings.iter().any(|binding| {
-                                    row["reason"]
+                                !(autonomous_sill
+                                    && row["reason"]
                                         == "window_sill_not_resolved_from_source_note_and_code"
-                                        && row["class"] == "window"
-                                        && label["source"] == binding.source_record
-                                        && label["occurrence_path"]
-                                            == json!(binding.occurrence_path)
-                                })
+                                    && selected_openings.iter().any(|c| {
+                                        c["actual_instance_label"] == row["actual_instance_label"]
+                                    }))
+                                    && !sel.source_window_sill_bindings.iter().any(|binding| {
+                                        row["reason"]
+                                            == "window_sill_not_resolved_from_source_note_and_code"
+                                            && row["class"] == "window"
+                                            && label["source"] == binding.source_record
+                                            && label["occurrence_path"]
+                                                == json!(binding.occurrence_path)
+                                    })
                             })
                             .cloned(),
                     );
@@ -1375,7 +1461,25 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         let mut wall_openings = openings.clone();
                         // Preserve the legacy default. Explicit cross-view bindings
                         // admit those same selected openings into the wall-only route.
-                        if !sel.source_window_sill_bindings.is_empty() {
+                        if req.source_resolution_mode.permits_autonomous_draft() {
+                            // Only supplement a source opening actually written in the
+                            // immediately preceding isolated envelope, same scope and level.
+                            selected_openings.retain(|opening| {
+                                accepted_supports.iter().any(|prior| {
+                                    prior["native_binding_verified"] == true
+                                        && source_opening_candidate_matches_prior_role(
+                                            opening, prior,
+                                        )
+                                        && prior["source_id"] == sel.source_id
+                                        && prior["source_scope_id"] == sel.sheet_grid_candidate_id
+                                        && prior["logical_level_instance"]
+                                            == json!(sel.logical_level_instance)
+                                        && prior["source_component_candidate_id"]
+                                            == opening["component_candidate_id"]
+                                })
+                            });
+                            wall_openings["accepted_candidates"] = json!(selected_openings);
+                        } else if !sel.source_window_sill_bindings.is_empty() {
                             wall_openings["accepted_candidates"] = json!(selected_openings);
                         }
                         candidates["parallel_band_candidates"] = json!(
@@ -1551,9 +1655,13 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                                 .flatten()
                                 .filter(|r| {
                                     r["semantic_candidates"] == json!(["column"])
-                                        && r["geometry_basis"] == "closed_planar_line_loop"
+                                        && (r["geometry_basis"] == "closed_planar_line_loop"
+                                            || r["geometry_basis"]
+                                                == "closed_drawn_centerline_profile")
                                 })
                                 .filter_map(|r| {
+                                    // Only an actual exact cardinal rectangle is admitted as
+                                    // a panel boundary. The column role is not a load proof.
                                     map_rectangle(
                                         &r["nominal_exact_cardinal_rectangle_xy_m"],
                                         &map,
@@ -1571,6 +1679,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                         &accepted_supports,
                         l.upper_mm,
                         &footprint_candidates,
+                        req.source_resolution_mode,
                     );
                     pending.extend(unresolved);
                     for panel in panels {
@@ -2026,6 +2135,19 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut result = json!({"schema":"tomoai.dxf-component-draft/1","source_collection":"collection/collection.json","source_collection_sha256":collection_pin,
         "source_inventories":inventories,"prior_rectangular_material_support_cell_count":prior_wall_trim_cells.len(),"prior_nonrectangular_clearance_verified":false,"design_confirmation_notices":design_confirmation_notices,"level_elevations_mm":level_elevations_mm,"accepted_component_candidates":semantic,"unresolved_component_candidates":pending,
         "planned_unique_definitions":prototypes.len(),"planned_logical_instances":instances.len(),"planned_native_material_parts":semantic.iter().map(|c|c["native_part_count"].as_u64().unwrap_or(0)).sum::<u64>(),"native_geometry_written":false,"physical_registration_verified":false,"measurement_verified":false,"provider_calls":0});
+    if req.source_resolution_mode.permits_autonomous_draft() {
+        result["source_assumptions"] = json!(result["accepted_component_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(
+                |row| row["vertical_dimension_evidence"]["opening_vertical_evidence"]
+                    .get("source_assumption")
+                    .or_else(|| row["vertical_dimension_evidence"].get("source_assumption"))
+                    .cloned()
+            )
+            .collect::<Vec<_>>());
+    }
     if joint_requested {
         result["joint_material_partition_verified"] = json!(false);
         result["source_plate_joint_material_ownership"]=json!(source_joint_plate_owners.iter().map(|p|json!({"actual_source_owner":p.evidence,"actual_material_intersection_cells_mm":p.cells})).collect::<Vec<_>>());
@@ -2358,5 +2480,116 @@ mod joint_tests {
             result["actual_occurrence_bounds_checked"],
             material.len() + 1
         );
+    }
+}
+
+#[cfg(test)]
+mod autonomous_sill_tests {
+    use super::*;
+    #[test]
+    fn ordinary_sill_requires_actual_type_and_unique_jamb() {
+        let mut r = json!({"class":"window","reason":"window_sill_not_resolved_from_source_note_and_code","direct_source_mark_unique_jamb_pair":true,"actual_opening_footprint_basis":"actual_source_wall_jamb_pair","actual_wall_jamb_references":[{"handle":"1"},{"handle":"2"}],"source_schedule":{"state":"consistent_source_schedule","sill_conflicting":false,"sill_mm":null,"width_mm":1200,"height_mm":1500,"actual_source_rows":[{"actual_type_label":{"native_row":{"display_text":"ordinary window"}}}]}});
+        assert_eq!(autonomous_ordinary_window_sill(&r), Some(900));
+        r["source_schedule"]["actual_source_rows"][0]["actual_type_label"]["native_row"]
+            ["display_text"] = json!("curtain wall");
+        assert_eq!(autonomous_ordinary_window_sill(&r), None);
+        r["source_schedule"]["actual_source_rows"][0]["actual_type_label"]["native_row"]
+            ["display_text"] = json!("ordinary window");
+        r["source_schedule"]["sill_conflicting"] = json!(true);
+        assert_eq!(autonomous_ordinary_window_sill(&r), None);
+        r["source_schedule"]["sill_conflicting"] = json!(false);
+        r["source_schedule"]["sill_mm"] = json!(1000);
+        assert_eq!(autonomous_ordinary_window_sill(&r), None);
+        r["source_schedule"]["sill_mm"] = Value::Null;
+        r["direct_source_mark_unique_jamb_pair"] = json!(false);
+        assert_eq!(autonomous_ordinary_window_sill(&r), None);
+    }
+    #[test]
+    #[ignore = "retained actual source candidates only"]
+    fn actual_retained_autonomous_ordinary_windows() {
+        let path = PathBuf::from(std::env::var("TOMOAI_ACTUAL_SILL_DRAFT").unwrap());
+        let expected = std::env::var("TOMOAI_ACTUAL_SILL_DRAFT_SHA").unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
+            expected
+        );
+        let d: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let rows = d["unresolved_component_candidates"].as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(|r| autonomous_ordinary_window_sill(r) == Some(900))
+                .count(),
+            25
+        );
+        let actual_wall_span = d["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["class"] == "wall")
+            .filter_map(|r| {
+                Some(
+                    r["nominal_world_bounds_mm"][1][2].as_i64()?
+                        - r["nominal_world_bounds_mm"][0][2].as_i64()?,
+                )
+            })
+            .max()
+            .unwrap();
+        assert!(rows
+            .iter()
+            .filter(|r| autonomous_ordinary_window_sill(r).is_some())
+            .all(|r| r["source_schedule"]["height_mm"].as_i64().unwrap() + 900 < actual_wall_span));
+    }
+}
+
+#[cfg(test)]
+mod actual_supplement_role_tests {
+    use super::*;
+    #[test]
+    fn opening_role_uses_actual_singleton_not_optional_class() {
+        let prior = json!({"class":"door"});
+        assert!(source_opening_candidate_matches_prior_role(
+            &json!({"semantic_candidates":["door"]}),
+            &prior
+        ));
+        assert!(!source_opening_candidate_matches_prior_role(
+            &json!({"semantic_candidates":["door"],"class":"window"}),
+            &prior
+        ));
+        assert!(!source_opening_candidate_matches_prior_role(
+            &json!({"semantic_candidates":["door","window"]}),
+            &prior
+        ));
+    }
+    #[test]
+    #[ignore = "retained actual source/native envelope identity only"]
+    fn actual_retained_door_side_supplement_roles() {
+        let get = |key: &str| {
+            let path =
+                PathBuf::from(std::env::var(format!("TOMOAI_ACTUAL_SUPPLEMENT_{key}")).unwrap());
+            assert_eq!(
+                crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
+                std::env::var(format!("TOMOAI_ACTUAL_SUPPLEMENT_{key}_SHA")).unwrap()
+            );
+            serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap()
+        };
+        let candidates = get("SOURCE");
+        let draft = get("DRAFT");
+        let rows = candidates["opening_source_evidence"]["accepted_candidates"]
+            .as_array()
+            .unwrap();
+        let doors = rows
+            .iter()
+            .filter(|c| c["semantic_candidates"] == json!(["door"]) && c["class"].is_null())
+            .collect::<Vec<_>>();
+        assert!(!doors.is_empty());
+        assert!(doors.iter().all(|c| draft["accepted_component_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |prior| prior["source_component_candidate_id"] == c["component_candidate_id"]
+                    && prior["native_binding_verified"] == true
+                    && source_opening_candidate_matches_prior_role(c, prior)
+            )));
     }
 }

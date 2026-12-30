@@ -406,7 +406,16 @@ pub(crate) fn verify_append(
     if active(after)? != live {
         return Err(bad("native append changed protected floor bodies"));
     }
-    let (a, b, c) = (graph(old)?, graph(source)?, graph(after)?);
+    verify_append_graph_union(graph(old)?, graph(source)?, graph(after)?, reuse_ids)
+}
+
+/// The native graph union is identical for legacy and compact histories.
+pub(crate) fn verify_append_graph_union(
+    a: &Value,
+    b: &Value,
+    c: &Value,
+    reuse_ids: &BTreeSet<String>,
+) -> Result<()> {
     for key in ["unit_system", "metres_per_unit", "source_omissions"] {
         if a[key] != b[key] || a[key] != c[key] {
             return Err(bad("native append graph context differs"));
@@ -575,6 +584,33 @@ pub(crate) fn append_native_checkpoint(
     dir: &Path,
     reuse_ids: &BTreeSet<String>,
 ) -> Result<Value> {
+    append_native_checkpoint_with_codec(
+        native,
+        native_sha,
+        old_path,
+        old_sha,
+        old_revision,
+        source,
+        source_sha,
+        output,
+        dir,
+        reuse_ids,
+        false,
+    )
+}
+pub(crate) fn append_native_checkpoint_with_codec(
+    native: &Path,
+    native_sha: &str,
+    old_path: &Path,
+    old_sha: &str,
+    old_revision: u64,
+    source: &Path,
+    source_sha: &str,
+    output: &Path,
+    dir: &Path,
+    reuse_ids: &BTreeSet<String>,
+    compact: bool,
+) -> Result<Value> {
     if digest_file(native, 256 * 1024 * 1024)? != native_sha {
         return Err(bad("native carrier pin differs"));
     }
@@ -602,7 +638,12 @@ pub(crate) fn append_native_checkpoint(
         .arg(source_sha)
         .arg("--checkpoint-out")
         .arg(output);
-    if explicit_legacy {
+    if compact {
+        if !explicit_legacy {
+            return Err(bad("native compact append capability unavailable"));
+        }
+        command.args(["--checkpoint-schema", "compact"]);
+    } else if explicit_legacy {
         command.args(["--checkpoint-schema", "legacy"]);
     }
     if !reuse_ids.is_empty() {

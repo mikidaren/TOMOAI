@@ -17,6 +17,7 @@ use tomoai_core::{
     },
     desktop_agent_run::DesktopAgentGrant,
     dxf_case_mcp::{DxfCaseBinding, DxfCaseSource},
+    source_resolution_policy::SourceResolutionMode,
     types::{ErrorCode, Fault, Result},
 };
 
@@ -48,6 +49,8 @@ struct Request {
     source_time_budget_seconds: u64,
     axis_match_tolerance_mm: f64,
     adjustable_window_sill_concept_mm: Option<i64>,
+    #[serde(default)]
+    source_resolution_mode: SourceResolutionMode,
     grants: Grants,
 }
 
@@ -83,7 +86,7 @@ pub fn help() -> Value {
             "output_root":"ABS fresh child of owner directory","prompt":"original modeling wish",
             "total_token_budget":2000000,"time_budget_seconds":1800,"max_output_tokens":100000,
             "source_time_budget_seconds":120,"axis_match_tolerance_mm":1,
-            "adjustable_window_sill_concept_mm":null,
+            "adjustable_window_sill_concept_mm":null,"source_resolution_mode":"strict_review",
             "grants":{"public_text":true,"derived_case_status":true,"isolated_draft":true,
                 "preview":true,"source_image_vision":false,"preview_image_vision":false,"allow_local_fallback":false}},
         "inspect":"Read-only local source/carrier pins, provider configuration and credential presence. No inference, file writes or native reconstruction.",
@@ -231,7 +234,7 @@ fn inspect(request: &Request, provider: CompatibleProvider, endpoint: &str) -> R
         "source_image_vision_explicitly_granted":request.grants.source_image_vision,"preview_image_vision_explicitly_granted":request.grants.preview_image_vision,
         "selected_go_vision_metadata_requires_actual_catalog_on_authorized_start":(request.grants.source_image_vision||request.grants.preview_image_vision)&&matches!(provider,CompatibleProvider::OpenCodeGo),
         "sources":[{"role":"architectural","sha256":request.architecture.sha256,"bytes":architecture_bytes},{"role":"structural","sha256":request.structure.sha256,"bytes":structure_bytes}],
-        "shared_units":request.shared_units,"native_sha256":request.native.sha256,"native_bytes":native_bytes,
+        "shared_units":request.shared_units,"source_resolution_mode":request.source_resolution_mode,"native_sha256":request.native.sha256,"native_bytes":native_bytes,
         "curl_sha256":request.curl.sha256,"curl_bytes":curl_bytes,
         "total_token_budget":request.total_token_budget,"task_wall_seconds":request.time_budget_seconds,
         "configured_request_timeout_seconds":request_seconds,"logical_output_ceiling":request.max_output_tokens,
@@ -326,7 +329,7 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
         allow_local_preview: r.grants.preview,
     };
     let start = Instant::now();
-    let mut worker = EmbeddedDesktopAgentRun::start_dxf_case_with_vision(
+    let mut worker = EmbeddedDesktopAgentRun::start_dxf_case_with_vision_and_resolution(
         &config,
         &grant,
         source,
@@ -336,6 +339,7 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
         r.grants.allow_local_fallback,
         visual,
         go_model,
+        r.source_resolution_mode,
     )?;
     let mut cancelled = false;
     let mut previous = Value::Null;
@@ -360,7 +364,7 @@ pub fn run(action: &str, value: Value) -> Result<Value> {
             }
             cancelled = true;
         }
-        let progress = json!({"state":status["state"],"phase":status["phase"],"case_state":status["dxf_case_progress"]["state"],
+        let progress = json!({"state":status["state"],"phase":status["phase"],"case_state":status["dxf_case_progress"]["state"],"source_resolution_mode":status["dxf_case_progress"]["source_resolution_mode"],
             "completed_stage_receipts":status["dxf_case_progress"]["completed_stage_receipts"]});
         if progress != previous {
             let _ = writeln!(io::stderr(), "{}", progress);

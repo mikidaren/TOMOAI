@@ -47,6 +47,10 @@ struct Request {
     #[serde(default)]
     level_table: Option<Pin>,
     #[serde(default)]
+    source_datums: Option<Pin>,
+    #[serde(default)]
+    source_resolution_mode: crate::source_resolution_policy::SourceResolutionMode,
+    #[serde(default)]
     recipe_base: Option<Value>,
     #[serde(default)]
     selections: Vec<Selection>,
@@ -304,6 +308,215 @@ fn observed_family_selections(evidence: &mut [Value]) {
             .extend(finished_intervals);
     }
 }
+pub(crate) fn full_stair_placement(scope: &Value, c: &Value) -> Option<Value> {
+    let full = &c["actual_full_return_stair_evidence"];
+    if !full.is_object() {
+        return None;
+    }
+    let axis = c["run_axis"].as_u64().filter(|n| *n < 2)? as usize;
+    let runs =
+        serde_json::from_value::<[[f64; 2]; 2]>(full["actual_full_flight_run_spans_mm"].clone())
+            .ok()?;
+    let crosses = serde_json::from_value::<[[f64; 2]; 2]>(c["cross_spans_mm"].clone()).ok()?;
+    let m = serde_json::from_value::<[[f64; 2]; 2]>(
+        scope["actual_nominal_mapping"]["linear_matrix"].clone(),
+    )
+    .ok()?;
+    let t = serde_json::from_value::<[f64; 2]>(
+        scope["actual_nominal_mapping"]["translation_m"].clone(),
+    )
+    .ok()?;
+    let landing =
+        serde_json::from_value::<[f64; 4]>(full["actual_landing_bounds_mm"].clone()).ok()?;
+    let boxes = (0..2)
+        .map(|i| {
+            let mut b = [0.; 4];
+            b[axis] = runs[i][0];
+            b[axis + 2] = runs[i][1];
+            b[1 - axis] = crosses[i][0];
+            b[3 - axis] = crosses[i][1];
+            map_box(m, t, b)
+        })
+        .collect::<Vec<_>>();
+    Some(
+        json!({"return_candidate_id":c["candidate_id"],"actual_far_edge_continuous":true,"registered_nominal_flight_plan_corners_mm":boxes,"registered_nominal_platform_corners_mm":map_box(m,t,landing),"actual_full_source_extent":true,"ascent_or_stair_level_binding_verified":false}),
+    )
+}
+fn full_stair_signature(placement: &Value) -> Option<Vec<i64>> {
+    let quantized = |v: &Value| -> Option<Vec<i64>> {
+        let mut points = serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()?;
+        if points.len() != 4 || points.iter().flatten().any(|v| !v.is_finite()) {
+            return None;
+        }
+        points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        Some(
+            points
+                .into_iter()
+                .flatten()
+                .map(|v| v.round() as i64)
+                .collect(),
+        )
+    };
+    let mut flights = rows(&placement["registered_nominal_flight_plan_corners_mm"])
+        .map(quantized)
+        .collect::<Option<Vec<_>>>()?;
+    if flights.len() != 2 {
+        return None;
+    }
+    flights.sort();
+    let mut sig = flights.into_iter().flatten().collect::<Vec<_>>();
+    sig.extend(quantized(
+        &placement["registered_nominal_platform_corners_mm"],
+    )?);
+    Some(sig)
+}
+fn observed_full_stair_selections(evidence: &mut [Value], datum: &Value, reg: &Value) {
+    use crate::source_resolution_policy::{
+        SourceAssumption, SourceAssumptionBasis, SourceResolutionMode,
+    };
+    // Bind only actual nominal finished-plan datum pairs to the exact source
+    // role/scope chosen by the existing envelope title resolver.
+    let mut finished = Vec::<(u32, i64, usize, Value)>::new();
+    for pair in rows(&datum["paired_architectural_structural_datums"]) {
+        if pair["state"] != "nominal_source_datum_pair" {
+            continue;
+        }
+        let Some(key) = pair["level_key"].as_str() else {
+            continue;
+        };
+        let Some(n) = key
+            .strip_prefix("floor_")
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Some(z) = pair["architectural_elevation_mm"].as_i64() else {
+            continue;
+        };
+        let scopes = rows(&reg["source_sheet_comparisons"])
+            .filter(|s| {
+                s["source_id"] == "architectural"
+                    && s["source_sha256"] == datum["architectural_source_sha256"]
+                    && s["inventory_sha256"] == datum["architectural_inventory_sha256"]
+                    && s["comparison"]["nominal_mapping"].is_object()
+                    && crate::dxf_case_envelope::primary_main_plan_title(s, key).is_some()
+            })
+            .collect::<Vec<_>>();
+        let Some(scope) = crate::dxf_case_envelope::autonomous_envelope_scope(&scopes, reg, key)
+        else {
+            continue;
+        };
+        let Some(i) = evidence.iter().position(|e| {
+            e["source_id"] == scope["source_id"]
+                && e["scope_id"] == scope["sheet_grid_candidate_id"]
+        }) else {
+            continue;
+        };
+        let Some(title) = crate::dxf_case_envelope::primary_main_plan_title(scope, key) else {
+            continue;
+        };
+        finished.push((n,z,i,json!({"actual_datum_pair":pair,"actual_plan_title":title,"actual_registered_scope_id":scope["sheet_grid_candidate_id"]})));
+    }
+    let mut additions = Vec::new();
+    for (n, lower, i, lower_ref) in &finished {
+        let uppers = finished
+            .iter()
+            .filter(|(u, _, _, _)| *u == n + 1)
+            .collect::<Vec<_>>();
+        let [(_, upper, j, upper_ref)] = uppers.as_slice() else {
+            continue;
+        };
+        let scope = &evidence[*i];
+        let up = &evidence[*j];
+        let mut seen = BTreeSet::new();
+        for c in rows(&scope["source_geometry_candidates"]["parallel_return_flight_candidates"]) {
+            let full = &c["actual_full_return_stair_evidence"];
+            if !full.is_object() {
+                continue;
+            }
+            let Some(treads) = full["actual_full_tread_count_per_flight"]
+                .as_i64()
+                .filter(|n| *n > 0)
+            else {
+                continue;
+            };
+            let rise = *upper - *lower;
+            if rise <= 0 {
+                continue;
+            }
+            let key = format!("floor_{n}");
+            let Some(section_rise) = crate::dxf_stair_railing_source::full_return_source_rise_proof(
+                full,
+                treads,
+                *lower,
+                *upper,
+                Some(&key),
+            ) else {
+                continue;
+            };
+            let Some(place) = full_stair_placement(scope, c) else {
+                continue;
+            };
+            let Some(sig) = full_stair_signature(&place) else {
+                continue;
+            };
+            let upper_match = rows(
+                &up["source_geometry_candidates"]["parallel_return_flight_candidates"],
+            )
+            .any(|other| {
+                other["actual_full_return_stair_evidence"]["actual_source_stair_id"]
+                    == full["actual_source_stair_id"]
+                    && full_stair_placement(up, other)
+                        .and_then(|p| full_stair_signature(&p))
+                        .as_ref()
+                        == Some(&sig)
+            });
+            if !upper_match || !seen.insert((full["actual_source_stair_id"].to_string(), sig)) {
+                continue;
+            }
+            // Source geometry is real; materials/independent thickness are an
+            // editable concept initial value, not a recovered construction section.
+            let thickness = full["actual_nominal_board_thickness_mm"]
+                .as_i64()
+                .filter(|z| *z > 0)
+                .unwrap_or(150);
+            let finish = full["actual_nominal_finish_thickness_mm"]
+                .as_i64()
+                .filter(|z| *z >= 0)
+                .unwrap_or(0);
+            let assumed=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::ArchitecturalNominalPrior,vec![full.clone(),lower_ref.clone(),(*upper_ref).clone()],
+                format!("Source full flight/landing and named section rise bind nominal finished floors. Editable vertical board/landing {thickness} mm and finish {finish} mm; thickness/width construction, clearance and support not verified."));
+            let tag = crate::agent_loop::hash(
+                &serde_json::to_vec(&json!([scope["scope_id"], c["candidate_id"], lower])).unwrap(),
+            );
+            let name = format!("stair-{}", &tag[..10]);
+            let ikey = format!("finished-{}", &tag[..12]);
+            let interval = json!({"interval_key":ikey,"lower_level_key":scope["scope_id"],"upper_level_key":up["scope_id"],"lower_elevation_m":*lower as f64*0.001,"upper_elevation_m":*upper as f64*0.001,"basis":"actual_registered_full_stair_named_section_and_finished_datum_pairs","actual_lower_plan_title":lower_ref["actual_plan_title"],"actual_upper_plan_title":upper_ref["actual_plan_title"],"actual_lower_finished_datum":lower_ref,"actual_upper_finished_datum":upper_ref,"actual_section_evidence":section_rise,"actual_full_return_stair_evidence":full,"source_assumption":assumed,"measurement_verified":false});
+            let select = json!({"kind":"stair","source_id":scope["source_id"],"scope_id":scope["scope_id"],"candidate_id":c["candidate_id"],"interval_key":ikey,"basis_note":"Actual full stair boundaries, R/T, ascent, named section and finished datum pairs. Adjustable nominal independent board/landing, finish/support and clearance unresolved.","controls":{"key":name,"group":format!("source-stair-{lower}"),"platform_candidate_index":0,"use_full_return_source_extent":true,"source_finished_level_key":key,"first_ascending_flight_index":full["first_ascending_flight_index"],"source_intervals_interpreted_as_risers":false,"intermediate_level_mm":lower+rise/2,"slab_vertical_thickness_mm":thickness,"finish_thickness_mm":finish,"structure_material":"nominal-stair-structure","finish_material":"nominal-stair-finish","nominal_rounding_tolerance_mm":0.5}});
+            additions.push((*i, interval, select));
+        }
+    }
+    for (i, interval, select) in additions {
+        if evidence[i]["observed_source_family_selections"].is_null() {
+            evidence[i]["observed_source_family_selections"] = json!([]);
+        }
+        if evidence[i]["actual_finished_interval_candidates"].is_null() {
+            evidence[i]["actual_finished_interval_candidates"] = json!([]);
+        }
+        evidence[i]["observed_source_family_selections"]
+            .as_array_mut()
+            .unwrap()
+            .push(select);
+        evidence[i]["actual_finished_interval_candidates"]
+            .as_array_mut()
+            .unwrap()
+            .push(interval.clone());
+        evidence[i]["adjacent_source_interval_candidates"]
+            .as_array_mut()
+            .unwrap()
+            .push(interval);
+    }
+}
 fn prepare_selection(s: &Selection, scope: &mut Value) -> Result<(Value, Value)> {
     if s.basis_note.trim().is_empty() {
         return Err(bad("explicit adjustable source-family basis required"));
@@ -328,14 +541,29 @@ fn prepare_selection(s: &Selection, scope: &mut Value) -> Result<(Value, Value)>
         let index = controls["platform_candidate_index"]
             .as_u64()
             .ok_or_else(|| bad("explicit platform candidate selection required"))?;
-        let p = rows(&scope["registered_candidate_placements"])
-            .find(|x| {
-                x["return_candidate_id"] == s.candidate_id
-                    && x["platform_candidate_index"] == index
-                    && x["actual_far_edge_continuous"] == true
-            })
-            .ok_or_else(|| bad("selected source platform incomplete"))?
-            .clone();
+        let full = controls["use_full_return_source_extent"] == true;
+        let p = if full {
+            if !rows(&scope["observed_source_family_selections"]).any(|r| {
+                r["candidate_id"] == s.candidate_id
+                    && r["interval_key"].as_str() == s.interval_key.as_deref()
+                    && r["controls"] == s.controls
+            }) {
+                return Err(bad(
+                    "full stair selection must be bound to actual autonomous source evidence",
+                ));
+            }
+            full_stair_placement(scope, &c)
+                .ok_or_else(|| bad("actual full stair placement absent"))?
+        } else {
+            rows(&scope["registered_candidate_placements"])
+                .find(|x| {
+                    x["return_candidate_id"] == s.candidate_id
+                        && x["platform_candidate_index"] == index
+                        && x["actual_far_edge_continuous"] == true
+                })
+                .ok_or_else(|| bad("selected source platform incomplete"))?
+                .clone()
+        };
         let key = s
             .interval_key
             .as_deref()
@@ -360,10 +588,12 @@ fn prepare_selection(s: &Selection, scope: &mut Value) -> Result<(Value, Value)>
         if !selected.contains(&interval) {
             selected.push(interval.clone());
         }
-        Ok((
-            family.clone(),
-            json!({"key":family["key"],"candidate_id":s.candidate_id,"scope_id":s.scope_id,"source_review_sha256":scope["source_review_sha256"],"actual_structural_interval":interval,"actual_interval_basis":interval["basis"],"actual_annotated_stair_controls":if !s.controls["source_intervals_interpreted_as_risers"].as_bool().unwrap_or(true){c["actual_annotated_stair_controls"].clone()}else{Value::Null},"actual_registered_plan_corners":p,"nominal_selected_source_platform_bounds_mm":c["platform_outline_candidates"][index as usize]["nominal_platform_region_xy_mm"],"actual_source_flight_plan_bounds_mm":{"run_spans_mm":c["run_spans_mm"],"cross_spans_mm":c["cross_spans_mm"]},"ascent_verified":false,"finished_elevations_verified":false,"nominal_selection_basis":s.basis_note}),
-        ))
+        let mut witness = json!({"key":family["key"],"candidate_id":s.candidate_id,"scope_id":s.scope_id,"source_review_sha256":scope["source_review_sha256"],"actual_structural_interval":interval,"actual_interval_basis":interval["basis"],"actual_annotated_stair_controls":if !s.controls["source_intervals_interpreted_as_risers"].as_bool().unwrap_or(true){c["actual_annotated_stair_controls"].clone()}else{Value::Null},"actual_registered_plan_corners":p,"nominal_selected_source_platform_bounds_mm":if full{c["actual_full_return_stair_evidence"]["actual_landing_bounds_mm"].clone()}else{c["platform_outline_candidates"][index as usize]["nominal_platform_region_xy_mm"].clone()},"actual_source_flight_plan_bounds_mm":{"run_spans_mm":if full{c["actual_full_return_stair_evidence"]["actual_full_flight_run_spans_mm"].clone()}else{c["run_spans_mm"].clone()},"cross_spans_mm":c["cross_spans_mm"]},"ascent_verified":false,"finished_elevations_verified":false,"nominal_selection_basis":s.basis_note});
+        if full {
+            witness["actual_full_return_stair_evidence"] =
+                c["actual_full_return_stair_evidence"].clone();
+        }
+        Ok((family, witness))
     } else if s.kind == "railing" {
         let c = rows(&candidates["railing_path_candidates"])
             .chain(rows(&candidates["railing_strip_candidates"]))
@@ -475,6 +705,25 @@ pub fn run_registered_source_family_request(raw: &[u8]) -> Result<Value> {
         }
     }
     observed_family_selections(&mut evidence);
+    if req.source_resolution_mode.permits_autonomous_draft() {
+        if let Some(pin) = &req.source_datums {
+            let datum = read(pin)?;
+            if datum["schema"] != "tomoai.local-source-vertical-datum-reconciliation/1"
+                || datum["actual_structural_table_sha256"]
+                    != req
+                        .level_table
+                        .as_ref()
+                        .map(|p| p.sha256.as_str())
+                        .unwrap_or("")
+                || datum["architectural_source_sha256"] != reg["reference_source_sha256"]
+                || datum["architectural_inventory_sha256"] != reg["reference_inventory_sha256"]
+            {
+                return Err(bad("full stair finished datum source pin differs"));
+            }
+            observed_full_stair_selections(&mut evidence, &datum, &reg);
+        }
+    }
+
     let mut recipe = req.recipe_base;
     let mut stages = Vec::new();
     let mut rejected = Vec::new();
@@ -687,7 +936,7 @@ pub fn tool_schema() -> Value {
     let int = json!({"type":"integer"});
     let positive = json!({"type":"integer","minimum":1});
     let text = json!({"type":"string"});
-    let controls_stair = json!({"type":"object","additionalProperties":false,"properties":{"key":text,"group":text,"platform_candidate_index":{"type":"integer","minimum":0},"first_ascending_flight_index":{"enum":[0,1]},"source_intervals_interpreted_as_risers":{"type":"boolean","description":"True: legacy observed intervals are risers; false: require actual annotated 13R/12T-style terminal landing riser evidence and finished-floor section."},"intermediate_level_mm":{"anyOf":[int,{"type":"null"}]},"slab_vertical_thickness_mm":positive,"finish_thickness_mm":{"type":"integer","minimum":0},"structure_material":text,"finish_material":text,"nominal_rounding_tolerance_mm":{"type":"number","minimum":0,"maximum":0.5}},"required":["key","group","platform_candidate_index","first_ascending_flight_index","source_intervals_interpreted_as_risers","slab_vertical_thickness_mm","finish_thickness_mm","structure_material","finish_material","nominal_rounding_tolerance_mm"]});
+    let controls_stair = json!({"type":"object","additionalProperties":false,"properties":{"key":text,"group":text,"platform_candidate_index":{"type":"integer","minimum":0},"use_full_return_source_extent":{"type":"boolean","description":"Only a host-catalog bound actual full return source extent in autonomous mode."},"source_finished_level_key":{"type":"string"},"first_ascending_flight_index":{"enum":[0,1]},"source_intervals_interpreted_as_risers":{"type":"boolean","description":"True: legacy observed intervals are risers; false: require actual annotated 13R/12T-style terminal landing riser evidence and finished-floor section."},"intermediate_level_mm":{"anyOf":[int,{"type":"null"}]},"slab_vertical_thickness_mm":positive,"finish_thickness_mm":{"type":"integer","minimum":0},"structure_material":text,"finish_material":text,"nominal_rounding_tolerance_mm":{"type":"number","minimum":0,"maximum":0.5}},"required":["key","group","platform_candidate_index","first_ascending_flight_index","source_intervals_interpreted_as_risers","slab_vertical_thickness_mm","finish_thickness_mm","structure_material","finish_material","nominal_rounding_tolerance_mm"]});
     let controls_rail = json!({"type":"object","additionalProperties":false,"properties":{"key":text,"group":text,"source_path_interpreted_as_centerline":{"const":true},"registered_origin_mm":{"type":"array","items":int,"minItems":3,"maxItems":3,"description":"XY ignored; actual source registration supplies horizontal position. Z explicitly adjustable nominal datum."},"base_mm":int,"height_mm":positive,"max_post_spacing_mm":positive,"post_size_mm":positive,"handrail_width_mm":positive,"handrail_height_mm":positive,"post_material":text,"handrail_material":text,"edge_role":{"enum":["roof_edge","landing_edge","balcony_edge","other_edge"]},"infill":{"type":"object","description":"Existing rectangular_railing/1 infill controls; kind none/glass_panel/solid_panel/vertical_balusters."},"nominal_rounding_tolerance_mm":{"type":"number","minimum":0,"maximum":0.5}},"required":["key","group","source_path_interpreted_as_centerline","registered_origin_mm","base_mm","height_mm","max_post_spacing_mm","post_size_mm","handrail_width_mm","handrail_height_mm","post_material","handrail_material","edge_role","infill"]});
     json!({"type":"object","oneOf":[{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"catalog"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":64}},"required":["operation"]},{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"inspect"},"source_id":text,"scope_id":text},"required":["operation","source_id","scope_id"]},{"type":"object","additionalProperties":false,"properties":{"operation":{"const":"prepare"},"recipe_base":{"type":"object","description":"Actual analytic component-layout/2 base. Empty prototypes/instances and no pre-existing families; explicit_concept evidence, materials, building key and isolated destination."},"selections":{"type":"array","items":{"oneOf":[{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"stair"},"source_id":text,"scope_id":text,"candidate_id":text,"interval_key":text,"basis_note":text,"controls":controls_stair},"required":["kind","source_id","scope_id","candidate_id","interval_key","basis_note","controls"]},{"type":"object","additionalProperties":false,"properties":{"kind":{"const":"railing"},"source_id":text,"scope_id":text,"candidate_id":text,"basis_note":text,"controls":controls_rail},"required":["kind","source_id","scope_id","candidate_id","basis_note","controls"]}]}}},"required":["operation","recipe_base","selections"]}]})
 }

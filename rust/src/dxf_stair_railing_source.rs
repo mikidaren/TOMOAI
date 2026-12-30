@@ -55,7 +55,7 @@ fn cardinal(l: &Line) -> Option<usize> {
     }
 }
 fn scan(inventory: &Value, role: &str, b: [f64; 4], tol: f64) -> Vec<Line> {
-    scan_role_lines(inventory, role, b, tol, true)
+    scan_role_lines(inventory, role, b, tol, false)
 }
 fn scan_role_lines(
     inventory: &Value,
@@ -70,8 +70,12 @@ fn scan_role_lines(
         .into_iter()
         .flatten()
     {
-        // Ambiguous stair/railing/slab annotations are not accepted as a path.
-        if row["semantic_candidates"] != json!([role]) {
+        // A role hint is not an exclusive source identity. Preserve other
+        // authored candidates when this record is used as geometric evidence.
+        if !row["semantic_candidates"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|c| c == role))
+        {
             continue;
         }
         for seg in row["actual_native_segments"]
@@ -91,11 +95,15 @@ fn scan_role_lines(
             if a == b0 || !inside(a, b) || !inside(b0, b) {
                 continue;
             }
-            let line = Line {
-                a,
-                b: b0,
-                source: json!({"source_record_reference":row["source_record_reference"],"segment":seg["segment"],"native_curve_receipt_sha256":seg["native_curve_receipt_sha256"],"actual_line":seg["curve"]}),
-            };
+            let mut source = json!({"source_record_reference":row["source_record_reference"],"segment":seg["segment"],"native_curve_receipt_sha256":seg["native_curve_receipt_sha256"],"actual_line":seg["curve"]});
+            if row["semantic_candidates"]
+                .as_array()
+                .is_some_and(|v| v.len() > 1)
+            {
+                source["source_role_candidates"] = row["semantic_candidates"].clone();
+                source["source_role_verified"] = json!(false);
+            }
+            let line = Line { a, b: b0, source };
             if !cardinal_only || cardinal(&line).is_some() {
                 lines.push(line);
             }
@@ -116,7 +124,7 @@ struct Flight {
 fn flights(lines: &[Line]) -> Vec<Flight> {
     let mut groups: BTreeMap<(usize, i64, i64, i64), BTreeMap<i64, Vec<usize>>> = BTreeMap::new();
     for (i, l) in lines.iter().enumerate() {
-        let a = cardinal(l).unwrap();
+        let Some(a) = cardinal(l) else { continue };
         let run = 1 - a;
         let lo = l.a[a].min(l.b[a]);
         let hi = l.a[a].max(l.b[a]);
@@ -402,8 +410,10 @@ fn rail_paths(lines: &[Line]) -> Vec<Value> {
             .flat_map(|i| edge_refs[&edges[*i]].iter().copied())
             .collect::<Vec<_>>();
         let rr = refs(lines, &ids);
+        let cardinal_recipe = ids.iter().all(|i| cardinal(&lines[*i]).is_some());
         out.push(json!({"candidate_id":id(&json!(["rail-path",rr])),"family_id":"rectangular_railing/1",
-            "source_relationship":if path.is_empty(){"branching_or_unresolved_rail_layer_graph"}else{"connected_actual_rail_layer_path"},
+            "source_relationship":if path.is_empty(){"branching_or_unresolved_rail_layer_graph"}else if !cardinal_recipe{"connected_actual_non_cardinal_rail_layer_path"}else{"connected_actual_rail_layer_path"},
+            "current_cardinal_recipe_supported":cardinal_recipe,
             "source_lines":rr,"nominal_source_path_xyz_mm":path,"closed":closed&&!path.is_empty(),
             "physical_centerline_verified":false,"roof_access_verified":false,"native_recipe_ready":false,
             "unresolved_parameters":["centerline_or_outline_role","registered_floor_placement","height_mm","post_spacing_and_section","handrail_section","infill","materials","edge_role"],
@@ -417,7 +427,7 @@ fn rail_paths(lines: &[Line]) -> Vec<Value> {
 fn rail_strips(lines: &[Line]) -> Vec<Value> {
     let mut groups: BTreeMap<(usize, i64, i64, i64), BTreeMap<i64, Vec<usize>>> = BTreeMap::new();
     for (i, l) in lines.iter().enumerate() {
-        let a = cardinal(l).unwrap();
+        let Some(a) = cardinal(l) else { continue };
         groups
             .entry((a, l.a[a].min(l.b[a]), l.a[a].max(l.b[a]), l.a[2]))
             .or_default()
@@ -698,6 +708,510 @@ fn section_evidence(
     }
     (out.len() == 1).then(|| out.pop().unwrap())
 }
+// A plan symbol can omit the end treads at its cut plane. That does not
+// authorize extrapolation from the visible count. Recover the exact span only
+// from its own actual longitudinal boundary edges and a complete outer
+// stair enclosure, then correlate a named independent section dimension.
+// Four actual connected cardinal edges of one authored record, not a
+// rectangle fitted to a collection of unrelated lines.
+fn stair_room_records(lines: &[Line]) -> Vec<([i64; 4], Vec<&Line>)> {
+    let mut groups = BTreeMap::<String, Vec<&Line>>::new();
+    for l in lines {
+        let r = &l.source["source_record_reference"];
+        if r.is_object() {
+            groups.entry(r.to_string()).or_default().push(l);
+        }
+    }
+    groups
+        .into_values()
+        .filter_map(|ls| {
+            if ls.len() != 4 || ls.iter().any(|l| cardinal(l).is_none()) {
+                return None;
+            }
+            let corners = ls.iter().flat_map(|l| [l.a, l.b]).collect::<BTreeSet<_>>();
+            if corners.len() != 4
+                || corners
+                    .iter()
+                    .any(|p| ls.iter().filter(|l| l.a == *p || l.b == *p).count() != 2)
+            {
+                return None;
+            }
+            let b = [
+                corners.iter().map(|p| p[0]).min()?,
+                corners.iter().map(|p| p[1]).min()?,
+                corners.iter().map(|p| p[0]).max()?,
+                corners.iter().map(|p| p[1]).max()?,
+            ];
+            if !corners
+                .iter()
+                .all(|p| [b[0], b[2]].contains(&p[0]) && [b[1], b[3]].contains(&p[1]))
+            {
+                return None;
+            }
+            Some((b, ls))
+        })
+        .collect()
+}
+// Match an unnumbered main room to authored named detail plans using a
+// translation of the whole intrinsic signature. Identical repeated levels of
+// one stair are alternatives, not independent instances; the caller binds
+// the actual owner floor and datum before constructing a recipe.
+fn inferred_return_detail(
+    inventory: &Value,
+    room: [i64; 4],
+    run: [i64; 2],
+    axis: usize,
+    end: usize,
+    crosses: [[i64; 2]; 2],
+    pitch: i64,
+    marks: &[(&str, Value)],
+    main_lines: &[Line],
+) -> Option<(String, Vec<Value>)> {
+    let cross = 1 - axis;
+    if crosses[0][0] != room[cross]
+        || crosses[1][1] != room[cross + 2]
+        || crosses[0][1] >= crosses[1][0]
+    {
+        return None;
+    }
+    let all = scan(
+        inventory,
+        "stair",
+        [-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        0.5,
+    );
+    let re=regex::Regex::new(r"(?i)^\s*(\d+)\s*[#\u{53f7}]\s*\u{697c}\u{68af}[^\r\n]{1,24}\u{5c42}\u{5e73}\u{9762}\u{56fe}\s*$").ok()?;
+    let titles = native_labels(inventory)
+        .filter_map(|(r, t, p)| Some((re.captures(t)?[1].to_owned(), r, p)))
+        .collect::<Vec<_>>();
+    let mut detail = Vec::<(String, Value)>::new();
+    for (b, edges) in stair_room_records(&all) {
+        if b == room || [b[2] - b[0], b[3] - b[1]] != [room[2] - room[0], room[3] - room[1]] {
+            continue;
+        }
+        let delta = [b[0] - room[0], b[1] - room[1]];
+        let target_run = [run[0] + delta[axis], run[1] + delta[axis]];
+        let exact_line = |m: &Line| {
+            all.iter().find(|l| {
+                let p = [m.a[0] + delta[0], m.a[1] + delta[1]];
+                let q = [m.b[0] + delta[0], m.b[1] + delta[1]];
+                ([l.a[0], l.a[1]] == p && [l.b[0], l.b[1]] == q)
+                    || ([l.a[0], l.a[1]] == q && [l.b[0], l.b[1]] == p)
+            })
+        };
+        let span = |l: &Line, k: usize| [l.a[k].min(l.b[k]), l.a[k].max(l.b[k])];
+        let mut required = Vec::new();
+        // Shared transverse boundary and both real inner sides including
+        // authored end extensions must be identical after translation.
+        let Some(shared) = main_lines.iter().find(|l| {
+            cardinal(l) == Some(cross)
+                && l.a[axis] == run[end]
+                && span(l, cross) == [room[cross], room[cross + 2]]
+        }) else {
+            continue;
+        };
+        let Some(mapped) = exact_line(shared) else {
+            continue;
+        };
+        required.push(mapped.source.clone());
+        for x in [crosses[0][1], crosses[1][0]] {
+            if let Some(side) = main_lines.iter().find(|l| {
+                cardinal(l) == Some(axis)
+                    && l.a[cross] == x
+                    && span(l, axis)[0] <= run[0]
+                    && span(l, axis)[1] >= run[1]
+            }) {
+                if let Some(mapped) = exact_line(side) {
+                    required.push(mapped.source.clone());
+                }
+            }
+        }
+        if required.len() != 3 {
+            continue;
+        }
+        let mut target_marks = Vec::new();
+        for (i, span) in crosses.iter().enumerate() {
+            let hit = native_labels(inventory)
+                .filter_map(|(r, t, p)| {
+                    let dir = match t.trim().to_ascii_lowercase().as_str() {
+                        "\u{4e0a}" | "up" => "up",
+                        "\u{4e0b}" | "down" => "down",
+                        _ => return None,
+                    };
+                    let xy = [p[0] * 1000., p[1] * 1000.];
+                    (dir == marks[i].0
+                        && xy[cross] >= (span[0] + delta[cross]) as f64
+                        && xy[cross] <= (span[1] + delta[cross]) as f64
+                        && (xy[axis] - target_run[1 - end] as f64).abs() <= 2. * pitch as f64)
+                        .then_some(r)
+                })
+                .collect::<Vec<_>>();
+            if hit.len() == 1 {
+                target_marks.push(hit[0].clone());
+            }
+        }
+        if target_marks.len() != 2 {
+            continue;
+        }
+        let width = (b[2] - b[0]) as f64 / 1000.;
+        let depth = (b[3] - b[1]) as f64 / 1000.;
+        let cx = (b[0] + b[2]) as f64 / 2000.;
+        let mut near = titles
+            .iter()
+            .filter_map(|(id, t, p)| {
+                let dy = b[1] as f64 / 1000. - p[1];
+                (dy >= 0. && dy <= depth && (p[0] - cx).abs() <= width).then_some((
+                    (p[0] - cx).hypot(dy),
+                    id,
+                    t,
+                ))
+            })
+            .collect::<Vec<_>>();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((d, id, title)) = near.first() else {
+            continue;
+        };
+        if near.get(1).is_some_and(|v| (v.0 - d).abs() < 1e-7) {
+            continue;
+        }
+        let mut landing = b;
+        landing[axis + if end == 0 { 2 } else { 0 }] = target_run[end];
+        let mid = native_labels(inventory)
+            .filter_map(|(r, t, p)| {
+                let v = t.trim().parse::<f64>().ok()?;
+                (v.is_finite()
+                    && p[0] * 1000. >= landing[0] as f64
+                    && p[0] * 1000. <= landing[2] as f64
+                    && p[1] * 1000. >= landing[1] as f64
+                    && p[1] * 1000. <= landing[3] as f64)
+                    .then_some((v, r))
+            })
+            .collect::<Vec<_>>();
+        if mid.len() != 1 {
+            continue;
+        }
+        detail.push(((*id).clone(),json!({"actual_detail_plan_title":title,"actual_detail_room_bounds_mm":b,"actual_detail_room_boundary_refs":edges.iter().map(|l|l.source.clone()).collect::<Vec<_>>(),"actual_detail_shared_boundary_and_inner_side_refs":required,"actual_detail_ascent_marks":target_marks,"actual_detail_midpoint_datum_m":mid[0].0,"actual_detail_midpoint_datum_label":mid[0].1,"actual_detail_run_spans_mm":[target_run,target_run],"actual_detail_landing_bounds_mm":landing})));
+    }
+    let ids = detail.iter().map(|x| x.0.clone()).collect::<BTreeSet<_>>();
+    if ids.len() != 1 {
+        return None;
+    }
+    Some((
+        ids.into_iter().next()?,
+        detail.into_iter().map(|x| x.1).collect(),
+    ))
+}
+fn complete_return_source_extent(
+    inventory: &Value,
+    candidate: &Value,
+    lines: &[Line],
+) -> Option<Value> {
+    let axis = candidate["run_axis"].as_u64().filter(|a| *a < 2)? as usize;
+    let cross = 1 - axis;
+    let runs: [[i64; 2]; 2] = serde_json::from_value(candidate["run_spans_mm"].clone()).ok()?;
+    let crosses: [[i64; 2]; 2] =
+        serde_json::from_value(candidate["cross_spans_mm"].clone()).ok()?;
+    if runs[0] != runs[1] {
+        return None;
+    }
+    let pitch: [i64; 2] =
+        serde_json::from_value(candidate["planning_parameters"]["tread_depths_mm"].clone()).ok()?;
+    if pitch[0] <= 0 || pitch[0] != pitch[1] {
+        return None;
+    }
+    let pitch = pitch[0];
+    let span = |l: &Line, k: usize| [l.a[k].min(l.b[k]), l.a[k].max(l.b[k])];
+    let x0 = crosses.iter().map(|r| r[0]).min()?;
+    let x1 = crosses.iter().map(|r| r[1]).max()?;
+    let outer = |x| {
+        lines
+            .iter()
+            .filter(|l| {
+                cardinal(l) == Some(axis)
+                    && l.a[cross] == x
+                    && l.b[cross] == x
+                    && span(l, axis)[0] <= runs[0][0]
+                    && span(l, axis)[1] >= runs[0][1]
+                    && span(l, axis)[1] - span(l, axis)[0] > runs[0][1] - runs[0][0]
+                    && (span(l, axis)[1] - span(l, axis)[0]) % pitch == 0
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut full = BTreeMap::<[i64; 2], Vec<Value>>::new();
+    for a in outer(x0) {
+        for b in outer(x1) {
+            let r = span(a, axis);
+            if r == span(b, axis) && a.a[2] == b.a[2] {
+                full.entry(r)
+                    .or_insert_with(|| vec![a.source.clone(), b.source.clone()]);
+            }
+        }
+    }
+    if full.is_empty() {
+        for (room, edges) in stair_room_records(lines) {
+            if room[cross] != x0 || room[cross + 2] != x1 {
+                continue;
+            }
+            for shared in lines
+                .iter()
+                .filter(|l| cardinal(l) == Some(cross) && span(l, cross) == [x0, x1])
+            {
+                let s = shared.a[axis];
+                if s <= room[axis] || s >= room[axis + 2] {
+                    continue;
+                }
+                for (run, depth) in [
+                    ([room[axis], s], room[axis + 2] - s),
+                    ([s, room[axis + 2]], s - room[axis]),
+                ] {
+                    if depth <= pitch
+                        || run[0] > runs[0][0]
+                        || run[1] < runs[0][1]
+                        || run[1] - run[0] <= runs[0][1] - runs[0][0]
+                        || (run[1] - run[0]) % pitch != 0
+                    {
+                        continue;
+                    }
+                    if ![crosses[0][1], crosses[1][0]].iter().all(|x| {
+                        lines.iter().any(|l| {
+                            cardinal(l) == Some(axis)
+                                && l.a[cross] == *x
+                                && span(l, axis)[0] <= run[0]
+                                && span(l, axis)[1] >= run[1]
+                        })
+                    }) {
+                        continue;
+                    }
+                    full.entry(run).or_insert_with(|| {
+                        edges
+                            .iter()
+                            .filter(|l| cardinal(l) == Some(axis))
+                            .map(|l| l.source.clone())
+                            .collect()
+                    });
+                }
+            }
+        }
+    }
+    if full.len() != 1 {
+        return None;
+    }
+    let (run, mut side_refs) = full.into_iter().next()?;
+    let tread_count = (run[1] - run[0]) / pitch;
+    for c in &crosses {
+        for x in c {
+            let side = lines.iter().find(|l| {
+                cardinal(l) == Some(axis)
+                    && l.a[cross] == *x
+                    && span(l, axis)[0] <= run[0]
+                    && span(l, axis)[1] >= run[1]
+            })?;
+            side_refs.push(side.source.clone());
+        }
+    }
+    let mut groups = BTreeMap::<String, Vec<&Line>>::new();
+    for l in lines {
+        let r = &l.source["source_record_reference"];
+        if r.is_object() {
+            groups.entry(r.to_string()).or_default().push(l);
+        }
+    }
+    let mut rooms = BTreeMap::<[i64; 4], (usize, Vec<Value>, Value)>::new();
+    for ls in groups.values().filter(|ls| ls.len() == 4) {
+        if ls.iter().any(|l| cardinal(l).is_none()) {
+            continue;
+        }
+        let corners = ls.iter().flat_map(|l| [l.a, l.b]).collect::<BTreeSet<_>>();
+        if corners.len() != 4
+            || corners
+                .iter()
+                .any(|p| ls.iter().filter(|l| l.a == *p || l.b == *p).count() != 2)
+        {
+            continue;
+        }
+        let mn = [
+            corners.iter().map(|p| p[0]).min()?,
+            corners.iter().map(|p| p[1]).min()?,
+        ];
+        let mx = [
+            corners.iter().map(|p| p[0]).max()?,
+            corners.iter().map(|p| p[1]).max()?,
+        ];
+        if !corners
+            .iter()
+            .all(|p| [mn[0], mx[0]].contains(&p[0]) && [mn[1], mx[1]].contains(&p[1]))
+            || mn[cross] > x0
+            || mx[cross] < x1
+            || mn[axis] > run[0]
+            || mx[axis] < run[1]
+        {
+            continue;
+        }
+        // Only one actual end extension deeper than a tread is the landing.
+        let depth = [run[0] - mn[axis], mx[axis] - run[1]];
+        let end = match (depth[0] > pitch, depth[1] > pitch) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => continue,
+        };
+        if depth[1 - end] != 0 {
+            continue;
+        }
+        let Some(shared) = lines.iter().find(|l| {
+            cardinal(l) == Some(cross)
+                && l.a[axis] == run[end]
+                && span(l, cross)[0] <= x0
+                && span(l, cross)[1] >= x1
+        }) else {
+            continue;
+        };
+        rooms
+            .entry([mn[0], mn[1], mx[0], mx[1]])
+            .or_insert_with(|| {
+                (
+                    end,
+                    ls.iter().map(|l| l.source.clone()).collect(),
+                    shared.source.clone(),
+                )
+            });
+    }
+    if rooms.len() != 1 {
+        return None;
+    }
+    let (room, (end, room_refs, shared_ref)) = rooms.into_iter().next()?;
+    let identity = regex::Regex::new(r"(?i)^\s*(\d+)\s*[#\u{53f7}]\s*\u{697c}\u{68af}\s*$").ok()?;
+    let local = native_labels(inventory)
+        .filter_map(|(row, t, p)| {
+            let c = identity.captures(t)?;
+            let p = [p[0] * 1000., p[1] * 1000.];
+            (p[0] >= room[0] as f64
+                && p[0] <= room[2] as f64
+                && p[1] >= room[1] as f64
+                && p[1] <= room[3] as f64)
+                .then_some((c[1].to_owned(), row.clone()))
+        })
+        .collect::<Vec<_>>();
+    if local.len() > 1 {
+        return None;
+    }
+    let mut marks = Vec::new();
+    for r in &crosses {
+        let hit = native_labels(inventory)
+            .filter_map(|(row, t, p)| {
+                let direction = match t.trim().to_ascii_lowercase().as_str() {
+                    "\u{4e0a}" | "up" => "up",
+                    "\u{4e0b}" | "down" => "down",
+                    _ => return None,
+                };
+                let xy = [p[0] * 1000., p[1] * 1000.];
+                (xy[cross] >= r[0] as f64
+                    && xy[cross] <= r[1] as f64
+                    && (xy[axis] - run[1 - end] as f64).abs() <= 2. * pitch as f64)
+                    .then_some((direction, row.clone()))
+            })
+            .collect::<Vec<_>>();
+        let [m] = hit.as_slice() else {
+            return None;
+        };
+        marks.push(m.clone());
+    }
+    if marks[0].0 == marks[1].0 {
+        return None;
+    }
+    let first = if marks[0].0 == "up" { 0 } else { 1 };
+    let (name, local_id, details) = if let Some((name, label)) = local.first() {
+        (name.clone(), label.clone(), Vec::new())
+    } else {
+        let (name, details) = inferred_return_detail(
+            inventory, room, run, axis, end, crosses, pitch, &marks, lines,
+        )?;
+        (name, Value::Null, details)
+    };
+    let inferred = !details.is_empty();
+    let section_re=regex::Regex::new(r"(?i)^\s*(\d+)\s*[#\u{53f7}]\s*\u{697c}\u{68af}[^\r\n]{0,32}\u{5256}\u{9762}(?:\u{56fe})?\s*$").ok()?;
+    let dim = regex::Regex::new(r"^\s*(\d+)\s*[xX*\u{00d7}]\s*(\d+)\s*=\s*(\d+)\s*$").ok()?;
+    // Authored duplicate TEXT entities at exactly the same XYZ with the
+    // identical source title are one source section, not competing sections.
+    // Preserve every actual label reference; distinct text or location still
+    // participates in the original ambiguity checks.
+    let mut sections = Vec::<(String, &Value, [f64; 3], Vec<&Value>)>::new();
+    for (row, t, p) in native_labels(inventory) {
+        let Some(c) = section_re.captures(t) else {
+            continue;
+        };
+        let id = c[1].to_owned();
+        if let Some(existing) = sections.iter_mut().find(|x| {
+            x.0 == id && x.2 == p && x.1["native_row"]["display_text"].as_str() == Some(t)
+        }) {
+            existing.3.push(row);
+        } else {
+            sections.push((id, row, p, vec![row]));
+        }
+    }
+    let mut section_hits = Vec::new();
+    for (id, title, anchor, coincident_titles) in sections.iter().filter(|x| x.0 == name) {
+        let _ = id;
+        let mut tread = Vec::new();
+        let mut rises = BTreeMap::<(i64, i64, i64), Vec<Value>>::new();
+        for (row, t, p) in native_labels(inventory) {
+            let Some(c) = dim.captures(t) else {
+                continue;
+            };
+            let (Some(n), Some(step), Some(total)) = (
+                c[1].parse::<i64>().ok(),
+                c[2].parse::<i64>().ok(),
+                c[3].parse::<i64>().ok(),
+            ) else {
+                continue;
+            };
+            if n.checked_mul(step) != Some(total)
+                || n <= 0
+                || step <= 0
+                || (!inferred && (p[0] - anchor[0]).abs() > (run[1] - run[0]) as f64 / 1000.)
+                || (inferred
+                    && native_labels(inventory).any(|(other, t, q)| {
+                        !coincident_titles.contains(&other)
+                            && (section_re.is_match(t)
+                                || (t.contains("楼梯") && t.ends_with("层平面图")))
+                            && (p[0] - q[0]).abs() <= (p[0] - anchor[0]).abs()
+                    }))
+            {
+                continue;
+            }
+            let dist = (p[0] - anchor[0]).hypot(p[1] - anchor[1]);
+            if sections.iter().any(|(_, other, q, _)| {
+                *other != *title && (p[0] - q[0]).hypot(p[1] - q[1]) <= dist + 1e-7
+            }) {
+                continue;
+            }
+            let Ok(d) = serde_json::from_value::<[f64; 3]>(
+                row["native_row"]["direction_evidence"]["world_text_or_baseline_direction"].clone(),
+            ) else {
+                continue;
+            };
+            if d[0].abs() > 0.999 && n == tread_count && step == pitch && total == run[1] - run[0] {
+                tread.push(row.clone());
+            }
+            if d[1].abs() > 0.999 && (n == tread_count + 1 || n == 2 * (tread_count + 1)) {
+                rises.entry((n, step, total)).or_default().push(row.clone());
+            }
+        }
+        if !tread.is_empty() && !rises.is_empty() {
+            section_hits.push(json!({"actual_section_title":title,"actual_coincident_section_title_labels":coincident_titles,"actual_run_dimension_labels":tread,"actual_rise_dimension_candidates":rises.into_iter().map(|((count,rise,total),refs)|json!({"riser_count":count,"riser_height_mm":rise,"vertical_span_mm":total,"span_role":if count==tread_count+1{"one_flight"}else{"both_flights"},"actual_dimension_labels":refs})).collect::<Vec<_>>() }));
+        }
+    }
+    if section_hits.len() != 1 {
+        return None;
+    }
+    let mut landing = room;
+    landing[axis + if end == 0 { 2 } else { 0 }] = run[end];
+    Some(
+        json!({"basis":"actual_closed_stair_room_full_flight_edges_and_named_section_dimensions","actual_source_stair_id":name,"actual_local_stair_id_label":local_id,"source_stair_identity_inferred":inferred,"actual_matching_detail_plans":details,"actual_full_flight_run_spans_mm":[run,run],"actual_visible_partial_run_spans_mm":runs,
+        "actual_full_tread_count_per_flight":tread_count,"actual_tread_depth_mm":pitch,"actual_full_flight_side_refs":side_refs,"actual_closed_stair_room_bounds_mm":room,"actual_room_boundary_refs":room_refs,
+        "actual_shared_landing_boundary_ref":shared_ref,"actual_landing_bounds_mm":landing,"first_ascending_flight_index":first,"actual_local_ascent_direction_marks":[marks[0].1.clone(),marks[1].1.clone()],"actual_named_section_evidence":section_hits.pop(),
+        "source_finished_floor_binding_pending":true,"native_recipe_ready":false,"measurement_verified":false}),
+    )
+}
 fn annotate_return_candidates(
     inventory: &Value,
     scope: [f64; 4],
@@ -710,6 +1224,9 @@ fn annotate_return_candidates(
     .unwrap();
     let all = scan_role_lines(inventory, "stair", scope, tol, false);
     for c in candidates {
+        if let Some(full) = complete_return_source_extent(inventory, c, &all) {
+            c["actual_full_return_stair_evidence"] = full;
+        }
         let Some(axis) = c["run_axis"]
             .as_u64()
             .filter(|i| *i < 2)
@@ -1099,8 +1616,228 @@ fn annotated_guard(inventory: &Value, c: &Value) -> Option<Value> {
         json!({"state":"actual_accessible_terrace_and_matching_guard_detail","nominal_base_elevation_mm":access[0].0,"actual_access_label":access[0].1,"actual_guard_mark_label":mark_ref,"actual_guard_detail_label":detail,"height_mm":h,"post_size_mm":v[0],"handrail_width_mm":v[2],"handrail_height_mm":v[3],"maximum_clear_gap_mm":v[4],"actual_detail_infill":infill,"measurement_verified":false}),
     )
 }
+/// Preserve the kernel's oriented flight, break, arrow and boundary evidence
+/// with real source page indices. Its geometric tread count is not a riser
+/// count, and independent detail views do not inherit the plan's scale.
+fn native_stair_scope(inventory: &Value, report: &Value, region: [f64; 4]) -> Vec<Value> {
+    let Some(lines) = report["lines"].as_array() else {
+        return vec![];
+    };
+    let Some(pages) = report["line_pages"]
+        .as_array()
+        .filter(|v| v.len() == lines.len())
+    else {
+        return vec![];
+    };
+    let role_index = inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some((
+                row["source_record_reference"]["record"].as_u64()?,
+                row["semantic_candidates"].clone(),
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let line_ref = |idx: &Value| -> Option<Value> {
+        let n = usize::try_from(idx.as_u64()?).ok()?;
+        let line = lines.get(n)?;
+        Some(
+            json!({"native_line_index":n,"actual_line":line,"actual_source_page":pages.get(n)?,
+            "semantic_role_candidates":role_index.get(&line["ordinal"].as_u64()?) }),
+        )
+    };
+    let refs =
+        |ids: &Value| -> Option<Vec<Value>> { ids.as_array()?.iter().map(line_ref).collect() };
+    let inside = |p: &[f64; 3]| {
+        p.iter().all(|v| v.is_finite())
+            && p[0] >= region[0]
+            && p[0] <= region[2]
+            && p[1] >= region[1]
+            && p[1] <= region[3]
+    };
+    let mut out = Vec::new();
+    for stair in report["stairs"].as_array().into_iter().flatten() {
+        let Ok(footprint) = serde_json::from_value::<[[f64; 3]; 4]>(stair["footprint_m"].clone())
+        else {
+            continue;
+        };
+        if !footprint.iter().all(inside) {
+            continue;
+        }
+        let Some(treads) = refs(&stair["tread_lines"]) else {
+            continue;
+        };
+        let Some(ends) = refs(&stair["start_end_lines"]) else {
+            continue;
+        };
+        let Some(breaks) = refs(&stair["break_lines"]) else {
+            continue;
+        };
+        let Some(landings) = stair["landing_boundaries"].as_array().and_then(|rows| {
+            rows.iter()
+                .map(|row| {
+                    Some(json!({
+                        "beside_tread":line_ref(&row["beside_tread_line"])?,
+                        "transverse_boundary":line_ref(&row["transverse_boundary_line"])?,
+                        "joining_boundaries":refs(&row["joining_boundary_lines"])?
+                    }))
+                })
+                .collect::<Option<Vec<_>>>()
+        }) else {
+            continue;
+        };
+        let arrow = if stair["arrow"].is_object() {
+            let a = &stair["arrow"];
+            let Some(shaft) = line_ref(&a["shaft_line"]) else {
+                continue;
+            };
+            let Some(head) = refs(&a["head_lines"]) else {
+                continue;
+            };
+            let label = if let Some(idx) = a["direction_label"]
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok())
+            {
+                report["labels"]
+                    .get(idx)
+                    .zip(report["label_pages"].get(idx))
+                    .map(|(v, p)| json!({"actual_label":v,"actual_source_page":p}))
+            } else {
+                None
+            };
+            json!({"shaft":shaft,"head":head,"direction_label":label,"source_level_direction_hypothesis":a["level_direction"]})
+        } else {
+            Value::Null
+        };
+        let role_hits = treads
+            .iter()
+            .filter(|r| {
+                r["semantic_role_candidates"]
+                    .as_array()
+                    .is_some_and(|v| v.iter().any(|c| c == "stair"))
+            })
+            .count();
+        out.push(json!({"candidate_id":id(&json!(["native_stair_flight",treads])),
+            "source_relationship":"native_oriented_equal_spacing_tread_witnesses","observed_tread_count":stair["tread_count"],"observed_tread_spacing_m":stair["tread_spacing_m"],"observed_width_m":stair["width_m"],
+            "actual_drawn_footprint_m":footprint,"native_run_direction":stair["run_direction"],
+            "actual_tread_lines":treads,"actual_start_end_lines":ends,"actual_break_lines":breaks,"actual_landing_boundaries":landings,"actual_arrow_evidence":arrow,
+            "actual_stair_role_tread_count":role_hits,"source_role_verified":false,
+            "detail_to_plan_scale_verified":false,"registration_verified":false,"riser_count_verified":false,
+            "native_recipe_ready":false,"measurement_verified":false}));
+    }
+    out
+}
+
+// A native flight can recover adjacent unlabeled tread strokes. Only use
+// its same-scope actual line identities, and only when at least one tread has
+// an independently observed stair role. Never turn geometry-only parallel
+// marks into automatically authored stairs.
+fn supplement_native_treads(
+    inventory: &Value,
+    native_flights: &[Value],
+    stairs: &mut Vec<Line>,
+    tol: f64,
+) {
+    let source_rows = inventory["semantic_records"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some((r["source_record_reference"]["record"].as_u64()?, r)))
+        .collect::<BTreeMap<_, _>>();
+    let mut existing = stairs
+        .iter()
+        .filter_map(|l| {
+            Some((
+                l.source["source_record_reference"]["record"].as_u64()?,
+                l.source["segment"].as_u64()?,
+            ))
+        })
+        .collect::<BTreeSet<_>>();
+    for candidate in native_flights
+        .iter()
+        .filter(|c| c["actual_stair_role_tread_count"].as_u64().unwrap_or(0) > 0)
+    {
+        for witness in candidate["actual_tread_lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let actual = &witness["actual_line"];
+            let (Some(record), Some(segment)) =
+                (actual["ordinal"].as_u64(), actual["segment"].as_u64())
+            else {
+                continue;
+            };
+            if existing.contains(&(record, segment)) {
+                continue;
+            }
+            let Some(row) = source_rows.get(&record) else {
+                continue;
+            };
+            let Some(seg) = row["actual_native_segments"].as_array().and_then(|v| {
+                v.iter()
+                    .find(|s| s["segment"] == segment && s["curve"]["kind"] == "line")
+            }) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                point(&seg["curve"]["start"], tol),
+                point(&seg["curve"]["end"], tol),
+            ) else {
+                continue;
+            };
+            // Independently match exact native endpoints before using the
+            // existing integer-mm recipe path. Noncardinal evidence remains
+            // in the native oriented inventory, not a snapped rectangle.
+            if a == b {
+                continue;
+            }
+            let Ok(ends) = serde_json::from_value::<[[f64; 3]; 2]>(actual["endpoints_m"].clone())
+            else {
+                continue;
+            };
+            let matches = |x: Point, p: [f64; 3]| {
+                x.iter()
+                    .zip(p)
+                    .all(|(mm, m)| m.is_finite() && (*mm as f64 - m * 1000.).abs() <= tol)
+            };
+            if !((matches(a, ends[0]) && matches(b, ends[1]))
+                || (matches(a, ends[1]) && matches(b, ends[0])))
+            {
+                continue;
+            }
+            let line = Line {
+                a,
+                b,
+                source: json!({"source_record_reference":row["source_record_reference"],"segment":seg["segment"],"native_curve_receipt_sha256":seg["native_curve_receipt_sha256"],"actual_line":seg["curve"],
+                "source_role_candidates":row["semantic_candidates"],"source_role_verified":false,"actual_native_stair_flight_candidate_id":candidate["candidate_id"],"actual_native_source_page":witness["actual_source_page"]}),
+            };
+            existing.insert((record, segment));
+            stairs.push(line);
+        }
+    }
+}
+
 pub fn analyze_scope(
     inventory: &Value,
+    scope_id: &str,
+    region: [f64; 4],
+    nominal_rounding_tolerance_mm: f64,
+) -> Result<Value> {
+    let report = crate::dxf_building_evidence::load_from_inventory(inventory)?;
+    analyze_scope_with_native_report(
+        inventory,
+        report.as_deref(),
+        scope_id,
+        region,
+        nominal_rounding_tolerance_mm,
+    )
+}
+fn analyze_scope_with_native_report(
+    inventory: &Value,
+    native_report: Option<&Value>,
     scope_id: &str,
     region: [f64; 4],
     nominal_rounding_tolerance_mm: f64,
@@ -1112,8 +1849,18 @@ pub fn analyze_scope(
     {
         return Err(bad("invalid source scope or rounding tolerance"));
     }
-    let stairs = scan(inventory, "stair", region, nominal_rounding_tolerance_mm);
+    let mut stairs = scan(inventory, "stair", region, nominal_rounding_tolerance_mm);
     let rails = scan(inventory, "railing", region, nominal_rounding_tolerance_mm);
+    let native_flights = native_report
+        .map(|report| native_stair_scope(inventory, report, region))
+        .unwrap_or_default();
+    let source_role_stair_line_count = stairs.len();
+    supplement_native_treads(
+        inventory,
+        &native_flights,
+        &mut stairs,
+        nominal_rounding_tolerance_mm,
+    );
     let f = flights(&stairs);
     let mut returns = return_flights(&f, &stairs);
     annotate_return_candidates(
@@ -1150,7 +1897,10 @@ pub fn analyze_scope(
     Ok(
         json!({"schema":"tomoai.dxf-stair-railing-source/1","source_sha256":inventory["source_sha256"],"scope_id":scope_id,
        "region_xy_m":region,"nominal_rounding_tolerance_mm":nominal_rounding_tolerance_mm,
-       "actual_cardinal_stair_lines":stairs.len(),"actual_cardinal_railing_lines":rails.len(),
+       "actual_stair_role_lines":source_role_stair_line_count,"actual_stair_native_supplemented_lines":stairs.len()-source_role_stair_line_count,"actual_railing_role_lines":rails.len(),
+       "actual_cardinal_stair_lines":stairs.iter().filter(|l|cardinal(l).is_some()).count(),"actual_cardinal_railing_lines":rails.iter().filter(|l|cardinal(l).is_some()).count(),
+       "native_building_stair_evidence_state":if native_report.is_some(){"verified_native_report"}else{"not_available"},
+       "native_stair_flight_candidates":native_flights,
        "stair_flight_candidates":f.iter().map(|x|flight_json(x,&stairs)).collect::<Vec<_>>(),
        "straight_stair_family_candidates":landings(&f,&stairs),"parallel_return_flight_candidates":returns,"railing_path_candidates":rail_paths,"railing_strip_candidates":rail_strips(&rails),
        "geometry_written":false,"measurement_verified":false,"provider_calls":0}),
@@ -1231,12 +1981,92 @@ pub fn straight_stair_recipe(candidate: &Value, c: StraightStairControls) -> Res
 /// Interpret a source-observed pair and an explicitly selected complete
 /// platform as one adjustable switchback. The caller provides actual source
 /// registration and level evidence, or declares its nominal vertical controls.
+/// The inferred unnumbered staircase must bind an actual named detail
+/// for the exact owner floor and its authored intermediate marker. A one-run
+/// section dimension may bind both equal runs only with this extra proof.
+pub(crate) fn full_return_source_rise_proof(
+    full: &Value,
+    treads: i64,
+    lower: i64,
+    upper: i64,
+    level_key: Option<&str>,
+) -> Option<Value> {
+    let total = upper.checked_sub(lower).filter(|v| *v > 0)?;
+    let inferred = full["source_stair_identity_inferred"] == true;
+    let selected_detail = if inferred {
+        let key = level_key?;
+        let rows = full["actual_matching_detail_plans"]
+            .as_array()?
+            .iter()
+            .filter(|d| {
+                let title = d["actual_detail_plan_title"]["native_row"]["display_text"]
+                    .as_str()
+                    .unwrap_or("");
+                let title = title
+                    .replace("楼梯", "")
+                    .replace("stair", "")
+                    .replace("detail", "");
+                crate::dxf_case_input::actual_plan_title_matches(&title, key)
+                    && d["actual_detail_midpoint_datum_m"]
+                        .as_f64()
+                        .is_some_and(|z| {
+                            (z * 1000. - (lower as f64 + total as f64 * 0.5)).abs() <= 0.5
+                        })
+            })
+            .collect::<Vec<_>>();
+        let [row] = rows.as_slice() else {
+            return None;
+        };
+        Some((*row).clone())
+    } else {
+        None
+    };
+    let rows =
+        full["actual_named_section_evidence"]["actual_rise_dimension_candidates"].as_array()?;
+    let both = rows
+        .iter()
+        .filter(|r| {
+            r["span_role"] == "both_flights"
+                && r["riser_count"].as_i64() == Some(2 * (treads + 1))
+                && r["vertical_span_mm"].as_i64() == Some(total)
+        })
+        .collect::<Vec<_>>();
+    let section = if let [r] = both.as_slice() {
+        *r
+    } else {
+        if selected_detail.is_none() {
+            return None;
+        }
+        let one = rows
+            .iter()
+            .filter(|r| {
+                r["span_role"] == "one_flight"
+                    && r["riser_count"].as_i64() == Some(treads + 1)
+                    && r["vertical_span_mm"]
+                        .as_i64()
+                        .and_then(|n| n.checked_mul(2))
+                        == Some(total)
+            })
+            .collect::<Vec<_>>();
+        let [r] = one.as_slice() else {
+            return None;
+        };
+        *r
+    };
+    Some(
+        json!({"actual_section_rise_dimension":section,"actual_selected_detail_plan":selected_detail,"source_stair_identity_inferred":inferred,"nominal_full_rise_mm":total,"measurement_verified":false}),
+    )
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SwitchbackControls {
     pub key: String,
     pub group: String,
     pub platform_candidate_index: usize,
+    #[serde(default)]
+    pub use_full_return_source_extent: bool,
+    #[serde(default)]
+    pub source_finished_level_key: Option<String>,
     pub first_ascending_flight_index: usize,
     pub source_intervals_interpreted_as_risers: bool,
     pub lower_level_mm: i64,
@@ -1261,11 +2091,26 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
             "actual return-run evidence and explicit stair interpretation required",
         ));
     }
-    let platform = candidate["platform_outline_candidates"]
-        .get(c.platform_candidate_index)
-        .filter(|p| p["actual_far_edge_continuous"] == true)
-        .ok_or_else(|| bad("actual complete source platform outline required"))?;
-    let observed = (!c.source_intervals_interpreted_as_risers)
+    let full = c
+        .use_full_return_source_extent
+        .then(|| &candidate["actual_full_return_stair_evidence"]);
+    if full.is_some_and(|e| {
+        !e.is_object() || e["first_ascending_flight_index"] != c.first_ascending_flight_index
+    }) {
+        return Err(bad(
+            "actual complete return stair extent and ascent required",
+        ));
+    }
+    let raw_platform_value = if let Some(e) = full {
+        &e["actual_landing_bounds_mm"]
+    } else {
+        &candidate["platform_outline_candidates"]
+            .get(c.platform_candidate_index)
+            .filter(|p| p["actual_far_edge_continuous"] == true)
+            .ok_or_else(|| bad("actual complete source platform outline required"))?
+            ["nominal_platform_region_xy_mm"]
+    };
+    let observed = (!c.source_intervals_interpreted_as_risers && full.is_none())
         .then(|| &candidate["actual_annotated_stair_controls"]);
     if let Some(a) = observed {
         let sec = &a["section"];
@@ -1317,19 +2162,30 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
         }
         Ok(bounds)
     };
-    let raw_platform =
-        serde_json::from_value::<[i64; 4]>(platform["nominal_platform_region_xy_mm"].clone())
-            .map_err(|_| bad("source platform bounds"))?;
+    let raw_platform = serde_json::from_value::<[i64; 4]>(raw_platform_value.clone())
+        .map_err(|_| bad("source platform bounds"))?;
     let landing = mapped(raw_platform)?;
-    let runs: [[i64; 2]; 2] = serde_json::from_value(candidate["run_spans_mm"].clone())
-        .map_err(|_| bad("source run bounds"))?;
+    let runs: [[i64; 2]; 2] = serde_json::from_value(
+        full.map(|e| e["actual_full_flight_run_spans_mm"].clone())
+            .unwrap_or_else(|| candidate["run_spans_mm"].clone()),
+    )
+    .map_err(|_| bad("source run bounds"))?;
     let crosses: [[i64; 2]; 2] = serde_json::from_value(candidate["cross_spans_mm"].clone())
         .map_err(|_| bad("source cross bounds"))?;
     let p = &candidate["planning_parameters"];
     let counts: [i64; 2] = serde_json::from_value(p["observed_spacing_intervals"].clone())
         .map_err(|_| bad("source riser interpretation"))?;
-    let physical_counts = counts;
-    let counts = if let Some(a) = observed {
+    let physical_counts = if let Some(e) = full {
+        [e["actual_full_tread_count_per_flight"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| bad("actual full tread count"))?; 2]
+    } else {
+        counts
+    };
+    let counts = if full.is_some() {
+        [physical_counts[0] + 1, physical_counts[1] + 1]
+    } else if let Some(a) = observed {
         [
             a["flights"][0]["riser_count"]
                 .as_i64()
@@ -1368,6 +2224,21 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
         .checked_sub(c.lower_level_mm)
         .filter(|n| *n > 0)
         .ok_or_else(|| bad("stair nominal vertical interval"))?;
+    if let Some(e) = full {
+        if full_return_source_rise_proof(
+            e,
+            physical_counts[0],
+            c.lower_level_mm,
+            c.upper_level_mm,
+            c.source_finished_level_key.as_deref(),
+        )
+        .is_none()
+        {
+            return Err(bad(
+                "actual section rise and owner finished interval differ",
+            ));
+        }
+    }
     let order = [
         c.first_ascending_flight_index,
         1 - c.first_ascending_flight_index,
@@ -1427,13 +2298,17 @@ pub fn switchback_stair_recipe(candidate: &Value, c: SwitchbackControls) -> Resu
             flight["underside_endpoints_z_mm"] =
                 json!([offsets[0] - delta, rise + offsets[1] - delta]);
         }
+        if full.is_some() {
+            flight["terminal_riser_at_landing"] = json!(true);
+            flight["flight_vertical_thickness_mm"] = json!(c.slab_vertical_thickness_mm);
+        }
         flights.push(flight);
     }
     let mut family = json!({"family_id":"switchback_stair_plate/1","key":c.key,"flights":flights,
       "platform":{"origin_xy_mm":[landing[0][0]-origin[0],landing[0][1]-origin[1]],"size_xy_mm":[landing[1][0]-landing[0][0],landing[1][1]-landing[0][1]]},
       "slab_vertical_thickness_mm":c.slab_vertical_thickness_mm,"finish_thickness_mm":c.finish_thickness_mm,"structure_material":c.structure_material,"finish_material":c.finish_material,
       "source_basis_note":c.source_basis_note,"occurrences":[{"key":c.key,"group":c.group,"origin_mm":[origin[0],origin[1],c.lower_level_mm]}]});
-    if observed.is_some() {
+    if observed.is_some() || full.is_some() {
         family["landing_vertical_thickness_mm"] = json!(c.slab_vertical_thickness_mm);
     }
     Ok(family)
@@ -1549,10 +2424,12 @@ pub fn run_source_request(raw: &[u8]) -> Result<Value> {
         return Err(bad("source stair/railing request schema"));
     }
     let v = load_inventory(&r.source, &r.native, &r.native_sha256)?;
+    let native_report = crate::dxf_building_evidence::load_from_inventory(&v)?;
     let mut results = Vec::new();
     if let Some(b) = r.owner_region_xy_m {
-        results.push(analyze_scope(
+        results.push(analyze_scope_with_native_report(
             &v,
+            native_report.as_deref(),
             "owner_selected_region",
             b,
             r.nominal_rounding_tolerance_mm,
@@ -1573,7 +2450,13 @@ pub fn run_source_request(raw: &[u8]) -> Result<Value> {
             else {
                 continue;
             };
-            results.push(analyze_scope(&v, key, b, r.nominal_rounding_tolerance_mm)?);
+            results.push(analyze_scope_with_native_report(
+                &v,
+                native_report.as_deref(),
+                key,
+                b,
+                r.nominal_rounding_tolerance_mm,
+            )?);
         }
     }
     Ok(
@@ -1585,6 +2468,178 @@ pub fn run_source_request(raw: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "real pinned native building-evidence inventory; source-only"]
+    fn actual_native_oriented_stair_scope_evidence() {
+        let file = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_NATIVE_STAIR_INVENTORY").unwrap());
+        let expected = std::env::var("TOMOAI_ACTUAL_NATIVE_STAIR_INVENTORY_SHA").unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&file, u64::MAX).unwrap(),
+            expected
+        );
+        let inventory: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let report = crate::dxf_building_evidence::load_from_inventory(&inventory)
+            .unwrap()
+            .unwrap();
+        let actual = report["stairs"].as_array().unwrap();
+        assert!(!actual.is_empty());
+        // The actual report's observed footprint defines the review scope;
+        // no guessed building position, role, scale or dimension.
+        let mut result_count = 0usize;
+        for flight in actual {
+            let corners: [[f64; 3]; 4] =
+                serde_json::from_value(flight["footprint_m"].clone()).unwrap();
+            let region = [
+                corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - 0.001,
+                corners.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min) - 0.001,
+                corners
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    + 0.001,
+                corners
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    + 0.001,
+            ];
+            let rows = native_stair_scope(&inventory, &report, region);
+            assert!(rows
+                .iter()
+                .any(|v| v["actual_drawn_footprint_m"] == flight["footprint_m"]
+                    && v["observed_tread_count"] == flight["tread_count"]
+                    && v["actual_tread_lines"].as_array().is_some_and(|rr| rr.len()
+                        == flight["tread_lines"].as_array().unwrap().len()
+                        && rr.iter().all(|r| r["actual_source_page"].is_object()))
+                    && v["riser_count_verified"] == false
+                    && v["detail_to_plan_scale_verified"] == false));
+            result_count += 1;
+        }
+        eprintln!("actual native source stair flights reviewed: {result_count}");
+        assert_eq!(
+            crate::reference_runner::digest_file(&file, u64::MAX).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn full_return_requires_actual_sides_room_id_and_section() {
+        let line = |handle: &str, a: [i64; 2], b: [i64; 2]| Line {
+            a: [a[0], a[1], 0],
+            b: [b[0], b[1], 0],
+            source: json!({"source_record_reference":{"handle":handle},"actual_line":{"start":a,"end":b}}),
+        };
+        let mut lines = vec![
+            line("room", [0, -50], [3900, -50]),
+            line("room", [3900, -50], [3900, 2250]),
+            line("room", [3900, 2250], [0, 2250]),
+            line("room", [0, 2250], [0, -50]),
+            line("shared", [2400, -50], [2400, 2250]),
+        ];
+        for (n, y) in [0, 1000, 1200, 2200].into_iter().enumerate() {
+            lines.push(line(&format!("side{n}"), [0, y], [2400, y]));
+        }
+        let label = |handle: &str, t: &str, p: [f64; 2], d: [f64; 3]| json!({"native_row":{"source":{"handle":handle},"display_text":t,"nominal_world_anchor_metres":[p[0],p[1],0.],"direction_evidence":{"world_text_or_baseline_direction":d}}});
+        let mut inv = json!({"native_label_evidence":{"labels":[
+            label("id","7#\u{697c}\u{68af}",[3.,1.1],[1.,0.,0.]),
+            label("up","up",[-0.1,0.5],[1.,0.,0.]),label("down","down",[-0.1,1.7],[1.,0.,0.]),
+            label("section","7#\u{697c}\u{68af}a-a\u{5256}\u{9762}\u{56fe}",[10.,-10.],[1.,0.,0.]),
+            label("treads","10*240=2400",[10.,-3.],[1.,0.,0.]),
+            label("rise","22*150=3300",[9.5,-7.],[0.,1.,0.])]}});
+        let c = json!({"run_axis":0,"run_spans_mm":[[240,2160],[240,2160]],"cross_spans_mm":[[0,1000],[1200,2200]],"planning_parameters":{"tread_depths_mm":[240,240]}});
+        let e = complete_return_source_extent(&inv, &c, &lines).unwrap();
+        assert_eq!(e["actual_full_tread_count_per_flight"], 10);
+        assert_eq!(
+            e["actual_landing_bounds_mm"],
+            json!([2400, -50, 3900, 2250])
+        );
+        assert_eq!(
+            e["actual_named_section_evidence"]["actual_rise_dimension_candidates"][0]
+                ["riser_count"],
+            22
+        );
+        assert_eq!(e["native_recipe_ready"], false);
+        inv["native_label_evidence"]["labels"][4]["native_row"]["display_text"] =
+            json!("9*240=2160");
+        assert!(complete_return_source_extent(&inv, &c, &lines).is_none());
+    }
+    #[test]
+    #[ignore = "actual retained native source inventory and existing family review; no native geometry or reparse"]
+    fn actual_retained_full_stair_source_extent() {
+        let root =
+            std::path::PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_FULL_STAIR_CASE").unwrap());
+        let read = |path: &std::path::Path| -> Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let file = root.join("sources/architectural-inventory/semantic-inventory.json");
+        let pin = crate::reference_runner::digest_file(&file, u64::MAX).unwrap();
+        let inv = read(&file);
+        let review = read(&root.join("family-review/source-000-review.json"));
+        let scope_id = std::env::var("TOMOAI_ACTUAL_FULL_STAIR_SCOPE").unwrap();
+        let scope = review["scope_results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["scope_id"] == scope_id)
+            .unwrap();
+        let region: [f64; 4] = serde_json::from_value(scope["region_xy_m"].clone()).unwrap();
+        let lines = scan_role_lines(&inv, "stair", region, 0.5, false);
+        let out = scope["parallel_return_flight_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| complete_return_source_extent(&inv, c, &lines))
+            .collect::<Vec<_>>();
+        assert!(!out.is_empty());
+        if std::env::var_os("TOMOAI_ACTUAL_FULL_STAIR_INFERRED").is_some() {
+            assert!(out
+                .iter()
+                .any(|e| e["source_stair_identity_inferred"] == true
+                    && e["actual_local_stair_id_label"].is_null()
+                    && e["actual_matching_detail_plans"]
+                        .as_array()
+                        .is_some_and(|x| !x.is_empty())
+                    && e["source_finished_floor_binding_pending"] == true));
+        }
+        if std::env::var_os("TOMOAI_ACTUAL_FULL_STAIR_DUPLICATE_SECTION").is_some() {
+            assert!(out.iter().any(|e| {
+                let titles = e["actual_named_section_evidence"]
+                    ["actual_coincident_section_title_labels"]
+                    .as_array();
+                titles.is_some_and(|v| {
+                    v.len() > 1
+                        && v.iter().all(|r| {
+                            r["native_row"]["display_text"] == v[0]["native_row"]["display_text"]
+                                && r["native_row"]["nominal_world_anchor_metres"]
+                                    == v[0]["native_row"]["nominal_world_anchor_metres"]
+                        })
+                        && v.iter()
+                            .map(|r| r["native_row"]["source"]["handle"].as_str().unwrap())
+                            .collect::<BTreeSet<_>>()
+                            .len()
+                            == v.len()
+                })
+            }));
+        }
+        for e in &out {
+            eprintln!(
+                "actual source stair {} full tread count {} landing {} section rises {}",
+                e["actual_source_stair_id"],
+                e["actual_full_tread_count_per_flight"],
+                e["actual_landing_bounds_mm"],
+                e["actual_named_section_evidence"]["actual_rise_dimension_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            );
+            assert_eq!(e["native_recipe_ready"], false);
+        }
+        assert_eq!(
+            crate::reference_runner::digest_file(&file, u64::MAX).unwrap(),
+            pin
+        );
+    }
+
     use std::{fs, path::Path};
     #[test]
     fn true_terminal_steps_and_post_bound_rail_pairs() {
@@ -1663,6 +2718,8 @@ mod tests {
             key: "return".into(),
             group: "floor".into(),
             platform_candidate_index: 0,
+            use_full_return_source_extent: false,
+            source_finished_level_key: None,
             first_ascending_flight_index: 0,
             source_intervals_interpreted_as_risers: true,
             lower_level_mm: 100,
@@ -1833,5 +2890,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(crate::agent_loop::hash(&fs::read(&source).unwrap()), sha);
+    }
+}
+
+#[cfg(test)]
+mod inferred_full_stair_datum_tests {
+    use super::*;
+    #[test]
+    fn unique_inferred_detail_requires_same_owner_level_and_midpoint() {
+        let full = json!({"source_stair_identity_inferred":true,
+            "actual_matching_detail_plans":[{"actual_detail_plan_title":{"native_row":{"display_text":"2#楼梯二层平面图"}},"actual_detail_midpoint_datum_m":4.5}],
+            "actual_named_section_evidence":{"actual_rise_dimension_candidates":[{"span_role":"one_flight","riser_count":10,"vertical_span_mm":1500}]}});
+        assert!(full_return_source_rise_proof(&full, 9, 3000, 6000, Some("floor_2")).is_some());
+        assert!(full_return_source_rise_proof(&full, 9, 3000, 6000, Some("floor_3")).is_none());
+        assert!(full_return_source_rise_proof(&full, 9, 3100, 6100, Some("floor_2")).is_none());
+        let mut conflicting = full.clone();
+        conflicting["actual_matching_detail_plans"]
+            .as_array_mut()
+            .unwrap()
+            .push(full["actual_matching_detail_plans"][0].clone());
+        assert!(
+            full_return_source_rise_proof(&conflicting, 9, 3000, 6000, Some("floor_2")).is_none()
+        );
     }
 }

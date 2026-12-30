@@ -290,6 +290,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             return Err(bad("both flights must meet same platform edge with distinct transverse spans fully supported by explicit platform"));
         }
         let mut parts = vec![];
+        let mut authored_member_roles = Vec::new();
         let mut flight_receipts = vec![];
         let mut lo = [
             f.platform.origin_xy_mm[0],
@@ -307,6 +308,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             let base = if i == 0 { 0 } else { mid };
             let run = runs[i];
             let name = format!("flight-{}", i + 1);
+            let role = if i == 0 { "flight_1" } else { "flight_2" };
             let mut points = vec![[0, base - finish]];
             let mut risers = vec![];
             let mut stations = vec![];
@@ -328,10 +330,12 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
                 points.extend([[x, z], [end, z]]);
                 stations.push(json!({"start_mm":x,"end_mm":end,"tread_elevation_mm":top}));
                 if finish > 0 {
+                    let finish_key = format!("f{}-finish-{:03}", i + 1, j + 1);
+                    authored_member_roles.push(json!({"definition_body":body_id(&f.key,&finish_key),"role":role,"material_role":"finish"}));
                     parts.push(flight_part(
                         &f,
                         fl,
-                        &format!("f{}-finish-{:03}", i + 1, j + 1),
+                        &finish_key,
                         &f.finish_material,
                         &[[x, z], [end, z], [end, top], [x, top]],
                     )?);
@@ -339,6 +343,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             }
             points.extend([[run, sections[i][1]], [0, sections[i][0]]]);
             parts.push(flight_part(&f, fl, &name, &f.structure_material, &points)?);
+            authored_member_roles.push(json!({"definition_body":body_id(&f.key,&name),"role":role,"material_role":"structure"}));
             let (_, sgn) = direction(fl.direction);
             let finish_axis = fl.origin_xy_mm[axis] + sgn * run;
             lo[axis] = lo[axis].min(fl.origin_xy_mm[axis].min(finish_axis));
@@ -374,6 +379,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             flight_receipts.push(receipt);
         }
         let p = f.platform.origin_xy_mm;
+        authored_member_roles.push(json!({"definition_body":body_id(&f.key,"platform"),"role":"landing","material_role":"structure"}));
         parts.push(rect_part(
             &f,
             "platform",
@@ -383,6 +389,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             landing,
         ));
         if finish > 0 {
+            authored_member_roles.push(json!({"definition_body":body_id(&f.key,"platform-finish"),"role":"landing","material_role":"finish"}));
             parts.push(rect_part(
                 &f,
                 "platform-finish",
@@ -423,7 +430,7 @@ pub(crate) fn expand(v: &mut Value) -> Result<Option<Value>> {
             }
             placements.push(placement);
         }
-        receipts.push(json!({"family_id":FAMILY_ID,"prototype":f.key,"parameter_recipe":f,"flights":flight_receipts,"platform_body":body_id(&f.key,"platform"),"placement_datums":placements,"shared_plane_axis":axis,"shared_plane_mm":shared,"shared_platform_contact_z_mm":landing_z,"logical_stair_native_primary_bodies":3,"single_topological_body":false,"source_dimensions_inferred":false,"structural_or_code_compliance_verified":false}));
+        receipts.push(json!({"family_id":FAMILY_ID,"prototype":f.key,"parameter_recipe":f,"flights":flight_receipts,"platform_body":body_id(&f.key,"platform"),"placement_datums":placements,"shared_plane_axis":axis,"shared_plane_mm":shared,"shared_platform_contact_z_mm":landing_z,"logical_stair_native_primary_bodies":3,"authored_member_roles":authored_member_roles,"single_topological_body":false,"source_dimensions_inferred":false,"structural_or_code_compliance_verified":false}));
     }
     v["prototypes"]
         .as_array_mut()
@@ -456,6 +463,12 @@ fn triple(v: &Value) -> Result<P> {
     serde_json::from_value(v.clone()).map_err(|_| bad("stair source vector"))
 }
 fn graph(cp: &Value) -> Result<&Value> {
+    if cp["schema"] == "tomo.native-checkpoint-context/1" {
+        return cp
+            .get("document_graph")
+            .filter(|g| g["schema"] == "tomo.document-graph/1")
+            .ok_or_else(|| bad("native stair document graph"));
+    }
     arr(&cp["edits"])?
         .iter()
         .rev()
@@ -967,6 +980,29 @@ pub(crate) fn verify_native(plan: &Value, cp: &Value) -> Result<Value> {
                 json!({"state":"not_source_bound_in_this_layout","headroom_or_accessibility_verified":false})
             };
             let mut relation = json!({"logical_stair":mapping,"source_datums":o,"actual_platform_connections":contacts,"upper_slab_opening":upper,"single_topological_body":false});
+            // Roles are assigned at creation of each plate/finish, then
+            // matched by exact verified native body identity, never inferred
+            // from display names or the ordinal of a native member.
+            if let Some(planned) = f.get("authored_member_roles") {
+                let actual = arr(&relation["logical_stair"]["members"])?;
+                let mut roles = Vec::new();
+                let mut seen = std::collections::BTreeSet::new();
+                for row in arr(planned)? {
+                    let id = st(&row["definition_body"])?;
+                    let mut members = actual.iter().filter(|m| m["body_id"] == id);
+                    let member = members.next().ok_or_else(|| {
+                        bad("authored stair member absent from actual native family")
+                    })?;
+                    if members.next().is_some() || !seen.insert(id) {
+                        return Err(bad("authored stair member identity ambiguous"));
+                    }
+                    roles.push(json!({"body_id":member["body_id"],"object_uuid":member["object_uuid"],"instance_uuid":relation["logical_stair"]["instance_uuid"],"definition_uuid":relation["logical_stair"]["definition_uuid"],"role":row["role"],"material_role":row["material_role"]}));
+                }
+                if roles.len() != actual.len() {
+                    return Err(bad("authored stair member role coverage differs"));
+                }
+                relation["actual_stair_member_roles"] = json!(roles);
+            }
             if independent {
                 relation["platform_connection_observations"] = json!(observations);
             }
@@ -1081,6 +1117,19 @@ mod tests {
                 p["world_components"].as_array().unwrap().len(),
                 if link { 4 } else { 19 }
             );
+            let roles = p["switchback_stair_families"]["families"][0]["authored_member_roles"]
+                .as_array()
+                .unwrap();
+            assert_eq!(roles.len(), if link { 3 } else { 19 });
+            for role in ["flight_1", "flight_2", "landing"] {
+                assert_eq!(
+                    roles
+                        .iter()
+                        .filter(|r| r["role"] == role && r["material_role"] == "structure")
+                        .count(),
+                    1
+                );
+            }
         }
     }
     #[test]

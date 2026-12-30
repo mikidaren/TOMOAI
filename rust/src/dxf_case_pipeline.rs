@@ -3,6 +3,7 @@
 use crate::{
     dxf_prepared_pages::{prepare_local_dxf_source_pages, PreparedDxfPagePin},
     reference_runner::digest_file,
+    source_resolution_policy::{SourceAssumption, SourceAssumptionBasis, SourceResolutionMode},
     types::{ErrorCode, Fault, Result},
 };
 use serde::Deserialize;
@@ -25,6 +26,8 @@ struct Request {
     #[serde(default = "default_seconds")]
     source_time_budget_seconds: u64,
     axis_match_tolerance_mm: f64,
+    #[serde(default)]
+    source_resolution_mode: SourceResolutionMode,
 }
 fn default_seconds() -> u64 {
     120
@@ -42,6 +45,13 @@ fn fault_value(f: Fault) -> Value {
     json!({"code":f.code,"message":f.message})
 }
 fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a Value>, Value) {
+    choose_reference_scope_mode(scopes, owner, SourceResolutionMode::StrictReview)
+}
+fn choose_reference_scope_mode<'a>(
+    scopes: &'a [Value],
+    owner: &Value,
+    mode: SourceResolutionMode,
+) -> (Option<&'a Value>, Value) {
     let eligible = scopes
         .iter()
         .filter(|s| s["nominal_mapping"]["linear_matrix"].is_array())
@@ -81,6 +91,18 @@ fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a
                 )
             })
         });
+    let autonomous = if mode.permits_autonomous_draft() && shared_title.is_none() {
+        crate::dxf_reference_title_association::infer_same_title_same_nominal_frame(&matches, |t| {
+            hint["level_key"].as_str().is_some_and(|key| {
+                crate::dxf_case_input::actual_plan_title_matches(
+                    t["raw_text"].as_str().unwrap_or(""),
+                    key,
+                )
+            })
+        })
+    } else {
+        None
+    };
     let (selected, basis) = if explicit_origin && exact.len() == 1 {
         (Some(exact[0]), "explicit_owner_origin")
     } else if matches.len() == 1 {
@@ -92,6 +114,11 @@ fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a
         (
             Some(scope),
             "unique_owner_compatible_shared_title_association",
+        )
+    } else if let Some((scope, _)) = &autonomous {
+        (
+            Some(*scope),
+            "autonomous_same_actual_title_same_nominal_frame_inference",
         )
     } else if hint.is_null() && candidates.len() == 1 {
         (Some(candidates[0]), "single_nominal_candidate")
@@ -106,16 +133,25 @@ fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a
         &matches
     };
     let evidence = selected.map(|s| s["title_candidates"].clone());
-    (
-        selected,
-        json!({"basis":basis,"eligible_nominal_candidate_count":eligible.len(),"owner_origin_candidate_count":exact.len(),
+    let mut receipt = json!({"basis":basis,"eligible_nominal_candidate_count":eligible.len(),"owner_origin_candidate_count":exact.len(),
         "owner_reference_plan_hint":hint,"title_matching_candidate_count":matches.len(),"selected_scope_id":selected.map(|s|&s["sheet_grid_candidate_id"]),
         "actual_selected_title_evidence":evidence,"eligible_scope_ids":eligible.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
         "owner_compatible_scope_ids":compatible.iter().map(|s|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
         "owner_compatible_scope_candidates":compatible.iter().map(|s|json!({"reference_scope_id":s["sheet_grid_candidate_id"],"title_candidates":s["title_candidates"],"grid_bounds_xy_m":s["grid_bounds_xy_m"]})).collect::<Vec<_>>(),
         "owner_selection_required":selected.is_none()&&compatible.len()>1,
-        "identity_verified":false,"measurement_verified":false}),
-    )
+        "identity_verified":false,"measurement_verified":false});
+    if basis == "autonomous_same_actual_title_same_nominal_frame_inference" {
+        if let Some((winner, ranking)) = autonomous {
+            let mut refs = winner["actual_axis_references"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            refs.push(ranking["selected_title"].clone());
+            receipt["actual_autonomous_scope_ranking"] = ranking;
+            receipt["source_assumption"]=serde_json::to_value(SourceAssumption::new(mode,SourceAssumptionBasis::SourceSupportedInference,refs,"One actual owner-plan title is shared by overlapping grid candidates with the same proven nominal transform; choose the unique nearer source extent, retaining competing scopes.".into())).unwrap_or(Value::Null);
+        }
+    }
+    (selected, receipt)
 }
 /// A host-selected reference scope is a selector over actual retained nominal
 /// candidates, never a supplied coordinate transformation.
@@ -123,8 +159,9 @@ fn choose_resumed_reference_scope<'a>(
     scopes: &'a [Value],
     owner: &Value,
     choice: Option<&str>,
+    mode: SourceResolutionMode,
 ) -> Result<(Option<&'a Value>, Value)> {
-    let (auto, mut evidence) = choose_reference_scope(scopes, owner);
+    let (auto, mut evidence) = choose_reference_scope_mode(scopes, owner, mode);
     let Some(id) = choice else {
         return Ok((auto, evidence));
     };
@@ -278,7 +315,14 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
         "partial_case_sources"
     });
     if pins.len() == 2 {
-        let (selected, evidence) = choose_reference_scope(&reference_scopes, &input["owner_hints"]);
+        let (selected, evidence) = choose_reference_scope_mode(
+            &reference_scopes,
+            &input["owner_hints"],
+            req.source_resolution_mode,
+        );
+        if evidence["source_assumption"].is_object() {
+            result["source_assumptions"] = json!([evidence["source_assumption"]]);
+        }
         result["reference_selection"] = evidence;
         if let Some(scope) = selected {
             let reg_out = req.out.join("registration");
@@ -319,6 +363,8 @@ struct RegistrationResumeRequest {
     axis_match_tolerance_mm: f64,
     #[serde(default)]
     reference_scope_id: Option<String>,
+    #[serde(default)]
+    source_resolution_mode: SourceResolutionMode,
 }
 fn read_json(p: &Path) -> Result<Value> {
     serde_json::from_reader(std::io::BufReader::new(
@@ -443,6 +489,17 @@ pub(crate) fn inspect_case_registration_selection(
         retained_registration_context(case_result, case_result_sha256, native, native_sha256)?;
     Ok(choose_reference_scope(&scopes, &hints).1)
 }
+pub(crate) fn inspect_case_registration_selection_with_mode(
+    case_result: &Path,
+    case_result_sha256: &str,
+    native: &Path,
+    native_sha256: &str,
+    mode: SourceResolutionMode,
+) -> Result<Value> {
+    let (_, hints, scopes) =
+        retained_registration_context(case_result, case_result_sha256, native, native_sha256)?;
+    Ok(choose_reference_scope_mode(&scopes, &hints, mode).1)
+}
 
 /// Reuse complete actual semantic inventories and the immutable owner text.
 /// No fresh native carrier parsing, semantic inference, or model edits.
@@ -469,8 +526,12 @@ pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
     let pins = old["inventory_pins"]
         .as_array()
         .ok_or_else(|| bad("retained inventory pins missing"))?;
-    let (selected, evidence) =
-        choose_resumed_reference_scope(&scopes, &hints, req.reference_scope_id.as_deref())?;
+    let (selected, evidence) = choose_resumed_reference_scope(
+        &scopes,
+        &hints,
+        req.reference_scope_id.as_deref(),
+        req.source_resolution_mode,
+    )?;
 
     fs::create_dir(&req.out).map_err(|_| bad("fresh case registration output"))?;
     let mut result = json!({"schema":"tomoai.dxf-case-registration-resume/1","state":"unresolved_reference_scope",
@@ -478,6 +539,9 @@ pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
         "reference_selection":evidence,"inventory_pins":pins,"reused_native_source_pages":true,
         "native_source_reparse":false,"semantic_inventory_recomputed":false,
         "physical_registration_verified":false,"geometry_written":false,"provider_calls":0});
+    if result["reference_selection"]["source_assumption"].is_object() {
+        result["source_assumptions"] = json!([result["reference_selection"]["source_assumption"]]);
+    }
     if let Some(scope) = selected {
         let reg_out = req.out.join("registration");
         let reg_req = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":req.native,
@@ -782,6 +846,372 @@ pub fn run_case_vertical_draft(bytes: &[u8]) -> Result<Value> {
     Ok(result)
 }
 
+// Foundation-top through roof is a column coverage range, not a plan
+// belonging to the occupied interval starting at the roof datum.
+fn foundation_to_roof_column_title(raw: &str) -> bool {
+    let t = raw.to_lowercase();
+    let zh = t.contains("柱")
+        && t.contains("平面")
+        && (t.contains("基础顶") || t.contains("基顶"))
+        && (t.contains("屋面") || t.contains("屋顶"));
+    let en = t.contains("column")
+        && t.contains("plan")
+        && (t.contains("foundation top") || t.contains("top of foundation"))
+        && t.contains("roof");
+    (zh || en)
+        && (["~", "～", "至", "到", "—", "–", "-", " to ", " through "]
+            .iter()
+            .any(|w| t.contains(w)))
+        && !["详图", "剖面", "detail", "section"]
+            .iter()
+            .any(|w| t.contains(w))
+}
+
+fn foundation_roof_span(table: &Value) -> Option<(f64, f64)> {
+    let intervals = table["consensus_interval_rows"].as_array()?;
+    let mut lower = Vec::new();
+    let mut roof = Vec::new();
+    for row in intervals {
+        if row["state"] != "consistent_source_structural_interval" {
+            continue;
+        }
+        if row["actual_source_interval_rows"]
+            .as_array()?
+            .iter()
+            .any(|raw| {
+                matches!(
+                    raw["lower_datum_qualifier"].as_str(),
+                    Some("基顶" | "基础顶" | "foundation_top")
+                )
+            })
+        {
+            lower.push(row["lower_elevation_m"].as_f64()?);
+        }
+        // The roof interval starts at the terminal roof datum of the
+        // dedicated column span, not at the top of a further roof storey.
+        if row["interval_key"] == "roof" {
+            roof.push(row["lower_elevation_m"].as_f64()?);
+        }
+    }
+    if roof.is_empty() {
+        roof.extend(
+            table["consensus_level_rows"]
+                .as_array()?
+                .iter()
+                .filter(|r| {
+                    r["level_key"] == "roof" && r["state"] == "consistent_source_table_elevation"
+                })
+                .filter_map(|r| r["nominal_elevation_m"].as_f64()),
+        );
+    }
+    lower.sort_by(f64::total_cmp);
+    lower.dedup();
+    roof.sort_by(f64::total_cmp);
+    roof.dedup();
+    match (lower.as_slice(), roof.as_slice()) {
+        ([lo], [hi]) if lo.is_finite() && hi.is_finite() && lo < hi => Some((*lo, *hi)),
+        _ => None,
+    }
+}
+
+// Source title-driven member spans have independent numeric endpoints and
+// a real title/scope reference. The interval key is an opaque source identity,
+// not a floor number to feed into the ordinary floor-title matcher.
+// Named structural endpoint titles may be available even when the source
+// table has only independently measured named levels rather than interval rows.
+fn named_member_title_endpoints(raw: &str) -> Option<(String, String)> {
+    if foundation_to_roof_column_title(raw) {
+        return None;
+    }
+    let lower = raw.to_lowercase();
+    if ["详图", "剖面", "detail", "section", "origin", "原点"]
+        .iter()
+        .any(|v| lower.contains(v))
+    {
+        return None;
+    }
+    let stem = if lower.contains("平面") && lower.contains("柱") {
+        lower
+            .split("墙柱")
+            .next()
+            .filter(|v| *v != lower)
+            .or_else(|| lower.split("柱").next())?
+    } else if lower.contains("column") && lower.contains("plan") {
+        lower
+            .split("wall and column")
+            .next()
+            .filter(|v| *v != lower)
+            .or_else(|| lower.split("column").next())?
+    } else {
+        return None;
+    };
+    let endpoint = |raw: &str| -> Option<String> {
+        let raw = raw.trim();
+        let label = raw
+            .trim_end_matches("结构板面")
+            .trim_end_matches("板面")
+            .trim_end_matches(" slab top")
+            .trim_end_matches(" slab")
+            .trim_end_matches(" floor")
+            .trim();
+        if matches!(
+            label,
+            "基顶" | "基础顶" | "foundation top" | "top of foundation"
+        ) {
+            return Some("foundation_top".into());
+        }
+        crate::dxf_case_input::plan_level_key(label)
+    };
+    ["~", "～", "至", "到", "—", "–", " to ", " through "]
+        .iter()
+        .find_map(|sep| {
+            let (a, b) = stem.split_once(sep)?;
+            Some((endpoint(a)?, endpoint(b)?))
+        })
+}
+
+fn derive_named_member_span_table(table: &Value, available: &[&Value]) -> (Value, Vec<Value>) {
+    let mut derived = table.clone();
+    let Some(levels) = table["consensus_level_rows"].as_array() else {
+        return (derived, vec![]);
+    };
+    let level = |key: &str| {
+        let mut rows = levels.iter().filter(|r| {
+            r["level_key"] == key
+                && r["table_role"] == "structural_elevation"
+                && r["state"] == "consistent_source_table_elevation"
+        });
+        let first = rows.next()?;
+        rows.next().is_none().then_some(first)
+    };
+    let mut plans = Vec::new();
+    let mut notices = Vec::new();
+    for scope in available.iter().copied().filter(|s| {
+        s["comparison"]["ambiguous_or_reflected"] == false
+            && s["comparison"]["best_alignment_count"] == 1
+            && s["source_sha256"] == table["source_sha256"]
+            && s["inventory_sha256"] == table["inventory_sha256"]
+    }) {
+        let titles = scope["title_candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let (lo, hi) = named_member_title_endpoints(t["raw_text"].as_str()?)?;
+                Some((t, lo, hi))
+            })
+            .collect::<Vec<_>>();
+        let [(title, lo, hi)] = titles.as_slice() else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (level(lo), level(hi)) else {
+            continue;
+        };
+        let (Some(z0), Some(z1)) = (
+            a["nominal_elevation_m"].as_f64(),
+            b["nominal_elevation_m"].as_f64(),
+        ) else {
+            continue;
+        };
+        if !(z0.is_finite() && z1.is_finite() && z0 < z1) {
+            continue;
+        }
+        plans.push((scope, *title, lo.clone(), hi.clone(), a, b, z0, z1));
+    }
+    if plans.is_empty() {
+        return (derived, notices);
+    }
+    let mut additions = Vec::new();
+    let mut explicit = Vec::new();
+    let mut scoped_ranges = Vec::new();
+    for (scope, title, lo, hi, a, b, z0, z1) in &plans {
+        // Competing registered member title coverage requires local role
+        // review rather than automatically overlapping full-height products.
+        if plans.iter().any(|(s, _, _, _, _, _, p, q)| {
+            s["sheet_grid_candidate_id"] != scope["sheet_grid_candidate_id"] && *p < *z1 && *q > *z0
+        }) {
+            continue;
+        }
+        let sloped = b["actual_source_rows"].as_array().is_some_and(|rows| {
+            rows.iter().any(|r| {
+                let label = r["raw_level_label"].as_str().unwrap_or("").to_lowercase();
+                label.contains("坡屋面")
+                    || label.contains("sloped roof")
+                    || label.contains("pitched roof")
+            })
+        });
+        let (upper_key, upper, upper_z) = if sloped {
+            let Some(stop) = levels
+                .iter()
+                .filter(|r| {
+                    r["state"] == "consistent_source_table_elevation"
+                        && r["table_role"] == "structural_elevation"
+                        && r["nominal_elevation_m"]
+                            .as_f64()
+                            .is_some_and(|z| z > *z0 && z < *z1)
+                })
+                .max_by(|a, b| {
+                    a["nominal_elevation_m"]
+                        .as_f64()
+                        .unwrap()
+                        .total_cmp(&b["nominal_elevation_m"].as_f64().unwrap())
+                })
+            else {
+                notices.push(json!({"source_scope_id":scope["sheet_grid_candidate_id"],"reason":"sloped_terminal_member_boundary_requires_local_source_geometry","actual_terminal_level":b}));
+                continue;
+            };
+            notices.push(json!({"source_scope_id":scope["sheet_grid_candidate_id"],"reason":"sloped_terminal_member_boundary_requires_local_source_geometry","actual_terminal_level":b,"admitted_lower_subspan_upper":stop}));
+            (
+                stop["level_key"].as_str().unwrap_or(""),
+                stop,
+                stop["nominal_elevation_m"].as_f64().unwrap(),
+            )
+        } else {
+            (hi.as_str(), *b, *z1)
+        };
+        let key = format!(
+            "source_named_member_span_{}_{}_{}",
+            scope["sheet_grid_candidate_id"].as_str().unwrap_or(""),
+            lo,
+            upper_key
+        );
+        scoped_ranges.push((*z0, *z1));
+        let mut source_title = (**title).clone();
+        source_title["source_sha256"] = scope["source_sha256"].clone();
+        let basis = "actual_registered_named_member_title_consensus_structural_endpoints";
+        additions.push(json!({"interval_key":key,"state":"consistent_source_structural_interval","lower_level_key":lo,"upper_level_key":upper_key,
+            "lower_elevation_m":z0,"upper_elevation_m":upper_z,"measurement_verified":false,"independent_source_table_rows":1,
+            "actual_source_interval_rows":[{"source_scope_id":scope["sheet_grid_candidate_id"],"actual_source_title_reference":source_title,
+            "actual_lower_named_level":a,"actual_upper_named_level":upper,"actual_terminal_named_level":b,"nominal_source_basis":basis,
+            "lower_level_key":lo,"upper_level_key":upper_key,"lower_elevation_m":z0,"upper_elevation_m":upper_z,"measurement_verified":false}]}));
+        explicit.push(json!({"interval_key":key,"state":"explicit_source_column_span_candidate","source_scope_id":scope["sheet_grid_candidate_id"],
+            "actual_title_reference":source_title,"lower_level_key":lo,"upper_level_key":upper_key,"lower_elevation_m":z0,"upper_elevation_m":upper_z,
+            "nominal_source_basis":basis,"native_geometry_generated":false}));
+    }
+    if !additions.is_empty() {
+        // Named dedicated plans own their real source coverage. Preserve the
+        // original source table as evidence; do not duplicate an overlapping
+        // generic interval for the same material or invent a sloped roof cap.
+        let old = table["consensus_interval_rows"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut intervals = old
+            .iter()
+            .filter(|r| {
+                let (Some(a), Some(b)) = (
+                    r["lower_elevation_m"].as_f64(),
+                    r["upper_elevation_m"].as_f64(),
+                ) else {
+                    return true;
+                };
+                !scoped_ranges.iter().any(|(lo, hi)| a < *hi && b > *lo)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        intervals.extend(additions);
+        derived["retained_original_consensus_interval_rows"] = json!(old);
+        derived["consensus_interval_rows"] = json!(intervals);
+        if let Some(c) = derived["explicit_column_title_span_candidates"].as_array_mut() {
+            c.extend(explicit);
+        }
+    }
+    (derived, notices)
+}
+
+fn title_bound_column_interval<'a>(
+    interval: &Value,
+    table: &Value,
+    available: &[&'a Value],
+) -> Option<Vec<(&'a Value, &'a Value)>> {
+    let key = interval["interval_key"].as_str()?;
+    let candidates = table["explicit_column_title_span_candidates"].as_array()?;
+    let matching = candidates
+        .iter()
+        .filter(|r| {
+            r["interval_key"] == key && r["state"] == "explicit_source_column_span_candidate"
+        })
+        .collect::<Vec<_>>();
+    if matching.is_empty() {
+        return None;
+    }
+    let [candidate] = matching.as_slice() else {
+        return Some(Vec::new());
+    };
+    let actual_rows = interval["actual_source_interval_rows"].as_array()?;
+    if interval["state"] != "consistent_source_structural_interval"
+        || ![
+            "lower_level_key",
+            "upper_level_key",
+            "lower_elevation_m",
+            "upper_elevation_m",
+        ]
+        .iter()
+        .all(|k| candidate[*k] == interval[*k])
+        || actual_rows.is_empty()
+        || !actual_rows.iter().all(|r| {
+            r["source_scope_id"] == candidate["source_scope_id"]
+                && r["actual_source_title_reference"] == candidate["actual_title_reference"]
+        })
+    {
+        return Some(Vec::new());
+    }
+    let source_title = &candidate["actual_title_reference"];
+    let mut result = Vec::new();
+    for scope in available.iter().copied().filter(|s| {
+        s["sheet_grid_candidate_id"] == candidate["source_scope_id"]
+            && s["source_sha256"] == table["source_sha256"]
+            && s["inventory_sha256"] == table["inventory_sha256"]
+            && s["comparison"]["ambiguous_or_reflected"] == false
+    }) {
+        for title in scope["title_candidates"].as_array().into_iter().flatten() {
+            let raw = title["raw_text"].as_str().unwrap_or("");
+            if (raw.contains("柱") && raw.contains("平面")
+                || raw.to_ascii_lowercase().contains("column")
+                    && raw.to_ascii_lowercase().contains("plan"))
+                && [
+                    "source",
+                    "raw_text",
+                    "native_label_receipt_sha256",
+                    "occurrence_path",
+                ]
+                .iter()
+                .all(|k| title[*k] == source_title[*k])
+            {
+                result.push((scope, title));
+            }
+        }
+    }
+    Some(result)
+}
+
+fn registered_span_column_title(scope: &Value) -> Option<&Value> {
+    let comparison = &scope["comparison"];
+    // An adjacent partial grid with the same title is not the complete
+    // registered member plan. A whole grid must have actual unique alignment.
+    let expected_axes = comparison["reference_distinct_axes"]
+        .as_array()?
+        .iter()
+        .map(Value::as_u64)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .sum::<u64>();
+    if !comparison["nominal_mapping"].is_object()
+        || comparison["ambiguous_or_reflected"] != false
+        || comparison["best_alignment_count"] != 1
+        || comparison["target_distinct_axes"] != comparison["reference_distinct_axes"]
+        || comparison["best_distinct_axis_match_count"].as_u64() != Some(expected_axes)
+    {
+        return None;
+    }
+    let mut titles = scope["title_candidates"]
+        .as_array()?
+        .iter()
+        .filter(|t| foundation_to_roof_column_title(t["raw_text"].as_str().unwrap_or("")));
+    let title = titles.next()?;
+    titles.next().is_none().then_some(title)
+}
+
 /// A real plan title is not an axis-origin note containing the word "plan".
 fn vertical_plan_title<'a>(scope: &'a Value, key: &str) -> Option<&'a Value> {
     let titles = scope["title_candidates"].as_array()?;
@@ -798,6 +1228,7 @@ fn vertical_plan_title<'a>(scope: &'a Value, key: &str) -> Option<&'a Value> {
                 || l.contains("wall");
             let plan = raw.contains("\u{5e73}\u{9762}") || l.contains("plan");
             role && plan
+                && !foundation_to_roof_column_title(raw)
                 && !raw.contains("\u{539f}\u{70b9}")
                 && !l.contains("origin")
                 && !l.contains("detail")
@@ -1240,6 +1671,9 @@ fn run_all_vertical_intervals(
             s["source_id"] == "structural" && s["comparison"]["nominal_mapping"].is_object()
         })
         .collect::<Vec<_>>();
+    let (named_span_table, named_span_notices) = derive_named_member_span_table(table, &available);
+    let named_intervals_added = &named_span_table != table;
+    let table = &named_span_table;
     let schedules = available
         .iter()
         .filter(|s| explicit_column_plan(s))
@@ -1278,6 +1712,11 @@ fn run_all_vertical_intervals(
     let mut member_rows = Vec::new();
     let mut evidence = Vec::new();
     let mut selections = Vec::new();
+    let long_span = foundation_roof_span(table);
+    let span_plans = available
+        .iter()
+        .filter_map(|s| registered_span_column_title(s).map(|title| (*s, title)))
+        .collect::<Vec<_>>();
     for interval in table["consensus_interval_rows"]
         .as_array()
         .into_iter()
@@ -1286,10 +1725,40 @@ fn run_all_vertical_intervals(
         let Some(key) = interval["interval_key"].as_str() else {
             continue;
         };
-        let matching = available
+        let direct = available
             .iter()
             .filter_map(|s| vertical_plan_title(s, key).map(|t| (*s, t)))
             .collect::<Vec<_>>();
+        let direct_column = direct
+            .iter()
+            .copied()
+            .filter(|(_, title)| {
+                let raw = title["raw_text"].as_str().unwrap_or("");
+                raw.contains("柱") || raw.to_ascii_lowercase().contains("column")
+            })
+            .collect::<Vec<_>>();
+        let within_span = long_span.is_some_and(|(lo, hi)| {
+            interval["state"] == "consistent_source_structural_interval"
+                && interval["lower_elevation_m"]
+                    .as_f64()
+                    .is_some_and(|z| z >= lo && z < hi)
+                && interval["upper_elevation_m"]
+                    .as_f64()
+                    .is_some_and(|z| z <= hi)
+        });
+        let title_bound = title_bound_column_interval(interval, table, &available);
+        let title_scoped = title_bound.is_some();
+        let span_scoped =
+            !title_scoped && within_span && !span_plans.is_empty() && direct_column.is_empty();
+        let matching = if let Some(matching) = title_bound {
+            matching
+        } else if !direct_column.is_empty() {
+            direct_column
+        } else if span_scoped {
+            span_plans.clone()
+        } else {
+            direct
+        };
         let owners = input["owner_hints"]["finished_level_elevations"]
             .as_array()
             .into_iter()
@@ -1306,6 +1775,29 @@ fn run_all_vertical_intervals(
         let mut decision = json!({"source_interval_key":key,"source_interval":interval,
             "candidate_count":matching.len(),"candidate_scope_ids":matching.iter().map(|(s,_)|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>(),
             "owner_finished_elevation_evidence":owners,"state":"unresolved"});
+        if title_scoped {
+            decision["actual_direct_title_member_span"] = json!({
+                "basis":"source_table_actual_column_title_reference_and_registered_scope",
+                "source_interval_key":key,
+                "actual_source_interval_rows":interval["actual_source_interval_rows"]
+            });
+        }
+        if span_scoped {
+            decision["actual_dedicated_column_coverage"] = json!({
+                "basis":"registered_whole_grid_foundation_to_roof_column_plan_and_source_table",
+                "source_span_elevation_m":long_span,
+                "coverage_end_is_exclusive_lower_interval":true,
+                "candidate_scope_ids":span_plans.iter().map(|(s,_)| &s["sheet_grid_candidate_id"]).collect::<Vec<_>>()
+            });
+        }
+        // Above an explicitly scoped whole column plan, a generic floor/roof
+        // slab plan cannot invent further vertical column coverage. A direct
+        // dedicated column override may still independently supply it.
+        let beyond_span = long_span.is_some()
+            && !span_plans.is_empty()
+            && !within_span
+            && matching.iter().all(|(s, _)| !explicit_column_plan(s));
+
         if let [(scope, title)] = matching.as_slice() {
             if interval["state"] == "consistent_source_structural_interval"
                 && owner_levels.len() <= 1
@@ -1346,7 +1838,7 @@ fn run_all_vertical_intervals(
                 let mut pending_member_rows = Vec::new();
                 // True actual member spans take precedence over the storey
                 // table (which may describe slab top rather than column top).
-                for (schedule, spans) in &schedules {
+                for (schedule, spans) in schedules.iter().filter(|_| !title_scoped) {
                     let detail_marks = marks
                         .get(schedule["sheet_grid_candidate_id"].as_str().unwrap_or(""))
                         .map(Vec::as_slice)
@@ -1471,24 +1963,37 @@ fn run_all_vertical_intervals(
                 } else if !selected_members.is_empty() {
                     decision["competing_member_span_candidates"] = json!(selected_members);
                 }
-                let has_explicit_member_evidence = !schedules.is_empty();
+                let has_explicit_member_evidence = !schedules.is_empty() && !title_scoped;
+                let suppress_generic_columns = beyond_span;
                 let sel = json!({"source_id":"structural","sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],
                     "owner_nominal_level_m":elevation,"nominal_level_basis":basis,"logical_level_instance":format!("interval_{key}"),
-                    "allowed_classes":if has_explicit_member_evidence{json!(["wall"])}else{json!(["column","wall"])},
+                    "allowed_classes":if title_scoped {if title["raw_text"].as_str().is_some_and(|raw| raw.contains("墙柱") || raw.to_ascii_lowercase().contains("wall and column")) {json!(["column","wall"])}else{json!(["column"])}}else if has_explicit_member_evidence || suppress_generic_columns{json!(["wall"])}else{json!(["column","wall"])},
                     "vertical_level_binding":{"mode":"span_structure_levels","lower_level_key":interval["lower_level_key"],"upper_level_key":interval["upper_level_key"]}});
                 selections.push(sel.clone());
                 decision["state"] = json!("source_span_selection_ready");
                 decision["selection"] = sel;
                 decision["primary_actual_title"] = (*title).clone();
-                decision["basis"] = json!("actual_structural_plan_role_and_source_interval");
+                decision["basis"] = json!(if title_scoped {
+                    "actual_registered_column_title_and_source_span"
+                } else if span_scoped {
+                    "actual_dedicated_column_span_and_registered_source_table"
+                } else {
+                    "actual_structural_plan_role_and_source_interval"
+                });
+                if suppress_generic_columns {
+                    decision["column_coverage_state"] =
+                        json!("outside_explicit_dedicated_member_span_no_generic_column");
+                }
                 decision["column_member_top_state"] = json!(if selected_members.len() == 1 {
                     "actual_member_endpoints_bound"
+                } else if suppress_generic_columns {
+                    "outside_explicit_dedicated_member_span_no_generic_column"
                 } else if has_explicit_member_evidence {
                     "explicit_member_evidence_unresolved_no_floor_fallback"
                 } else {
                     "adjustable_nominal_storey_span_member_top_unverified"
                 });
-                if !has_explicit_member_evidence {
+                if !has_explicit_member_evidence && !suppress_generic_columns {
                     decision["column_nominal_assumption"] = json!({"adjustable":true,"member_top_verified":false,"structural_contact_verified":false,"basis":"isolated nominal concept spans a source storey interval; no claimed slab underside or support contact"});
                 }
             }
@@ -1496,7 +2001,7 @@ fn run_all_vertical_intervals(
         evidence.push(decision);
     }
     fs::create_dir(&req.out).map_err(|_| bad("fresh multi-interval case output"))?;
-    let (active_table, active_table_pin) = if member_rows.is_empty() {
+    let (active_table, active_table_pin) = if member_rows.is_empty() && !named_intervals_added {
         (req.level_table.clone(), req.level_table_sha256.clone())
     } else {
         derived_table["basis"]=json!("retained source storey schedule and explicit actual column member endpoint spans (not storey top equivalence)");
@@ -1514,6 +2019,9 @@ fn run_all_vertical_intervals(
         "source_selections":evidence,"selected_interval_count":evidence.iter().filter(|d|d["state"]=="source_span_selection_ready").count(),"source_interval_count":table["consensus_interval_rows"].as_array().map(Vec::len),
         "scope":"source vertical spans only; nonvertical components not attempted","registration_result_sha256":req.registration_result_sha256,
         "level_table_sha256":req.level_table_sha256,"active_member_endpoint_level_table_sha256":active_table_pin,"native_geometry_written":false,"provider_calls":0,"physical_registration_verified":false,"ifc_export_performed":false});
+    if !named_span_notices.is_empty() {
+        result["unresolved_named_member_boundaries"] = json!(named_span_notices);
+    }
     if !selections.is_empty() {
         let draft_req = json!({"schema":"tomoai.dxf-component-draft-request/1","native":req.native,
             "native_sha256":req.native_sha256,"out":req.out.join("draft"),"sources":[],"vertical_rules":{},
@@ -1571,6 +2079,167 @@ mod vertical_member_tests {
     }
 
     #[test]
+    #[ignore = "requires retained actual source-only named structural member title scopes"]
+    fn actual_retained_named_member_span_plan() {
+        let result = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_CASE_RESULT").unwrap());
+        let table = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_LEVEL_TABLE").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_OUT").unwrap());
+        let result_sha = digest_file(&result, u64::MAX).unwrap();
+        let table_sha = digest_file(&table, u64::MAX).unwrap();
+        let original = read_json(&table).unwrap();
+        let answer=run_case_vertical_draft(&raw(&json!({"registration_result":result,"registration_result_sha256":result_sha,
+            "case_result":result,"case_result_sha256":result_sha,"level_table":table,"level_table_sha256":table_sha,
+            "native":native,"native_sha256":digest_file(&native,u64::MAX).unwrap(),"out":out,
+            "allow_isolated_draft":true,"all_source_intervals":true,"plan_only":true})).unwrap()).unwrap();
+        assert_eq!(answer["native_geometry_written"], false);
+        let derived = read_json(&out.join("member-endpoint-level-tables.json")).unwrap();
+        assert_eq!(derived["retained_original_level_table_sha256"], table_sha);
+        let mut selected = 0;
+        for row in answer["source_selections"].as_array().unwrap() {
+            if row["basis"] != "actual_registered_column_title_and_source_span" {
+                continue;
+            }
+            let interval = &row["source_interval"];
+            let raw = &interval["actual_source_interval_rows"][0];
+            if raw["nominal_source_basis"]
+                != "actual_registered_named_member_title_consensus_structural_endpoints"
+            {
+                continue;
+            }
+            selected += 1;
+            assert_eq!(row["candidate_count"], 1);
+            assert_eq!(
+                raw["source_scope_id"],
+                row["selection"]["sheet_grid_candidate_id"]
+            );
+            for k in ["actual_lower_named_level", "actual_upper_named_level"] {
+                assert!(original["consensus_level_rows"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&raw[k]));
+            }
+        }
+        assert!(selected > 0);
+        for notice in answer["unresolved_named_member_boundaries"]
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(
+                notice["reason"],
+                "sloped_terminal_member_boundary_requires_local_source_geometry"
+            );
+            assert!(original["consensus_level_rows"]
+                .as_array()
+                .unwrap()
+                .contains(&notice["actual_terminal_level"]));
+        }
+        assert_eq!(digest_file(&table, u64::MAX).unwrap(), table_sha);
+        assert_eq!(digest_file(&result, u64::MAX).unwrap(), result_sha);
+    }
+
+    #[test]
+    #[ignore = "requires retained actual source-only title-bound column interval table"]
+    fn actual_retained_title_bound_column_interval_plan() {
+        let result = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_CASE_RESULT").unwrap());
+        let table = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_LEVEL_TABLE").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_OUT").unwrap());
+        let result_sha = digest_file(&result, u64::MAX).unwrap();
+        let table_sha = digest_file(&table, u64::MAX).unwrap();
+        let original = read_json(&table).unwrap();
+        let expected = original["explicit_column_title_span_candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["state"] == "explicit_source_column_span_candidate")
+            .map(|r| {
+                (
+                    r["interval_key"].as_str().unwrap().to_owned(),
+                    r["source_scope_id"].clone(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert!(!expected.is_empty());
+        let answer=run_case_vertical_draft(&raw(&json!({"registration_result":result,"registration_result_sha256":result_sha,
+            "case_result":result,"case_result_sha256":result_sha,"level_table":table,"level_table_sha256":table_sha,
+            "native":native,"native_sha256":digest_file(&native,u64::MAX).unwrap(),"out":out,
+            "allow_isolated_draft":true,"all_source_intervals":true,"plan_only":true})).unwrap()).unwrap();
+        assert_eq!(answer["native_geometry_written"], false);
+        let actual = answer["source_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["basis"] == "actual_registered_column_title_and_source_span")
+            .map(|v| {
+                assert_eq!(v["candidate_count"], 1);
+                assert_eq!(v["selection"]["allowed_classes"], json!(["column"]));
+                (
+                    v["source_interval_key"].as_str().unwrap().to_owned(),
+                    v["selection"]["sheet_grid_candidate_id"].clone(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(actual, expected);
+        assert_eq!(digest_file(&table, u64::MAX).unwrap(), table_sha);
+        assert_eq!(digest_file(&result, u64::MAX).unwrap(), result_sha);
+    }
+
+    #[test]
+    #[ignore = "requires retained source-only case with registered dedicated column span"]
+    fn actual_retained_dedicated_column_coverage_plan() {
+        let result = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_CASE_RESULT").unwrap());
+        let table = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_LEVEL_TABLE").unwrap());
+        let native = PathBuf::from(std::env::var_os("TOMOAI_CAD_ARCH_NATIVE").unwrap());
+        let out = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_OUT").unwrap());
+        let result_sha = digest_file(&result, u64::MAX).unwrap();
+        let table_sha = digest_file(&table, u64::MAX).unwrap();
+        let original = read_json(&table).unwrap();
+        let (lo, hi) =
+            foundation_roof_span(&original).expect("actual independently labelled endpoints");
+        let expected = original["consensus_interval_rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                row["state"] == "consistent_source_structural_interval"
+                    && row["lower_elevation_m"]
+                        .as_f64()
+                        .is_some_and(|z| z >= lo && z < hi)
+                    && row["upper_elevation_m"].as_f64().is_some_and(|z| z <= hi)
+            })
+            .count();
+        assert!(expected > 0);
+        let answer=run_case_vertical_draft(&raw(&json!({"registration_result":result,"registration_result_sha256":result_sha,
+            "case_result":result,"case_result_sha256":result_sha,"level_table":table,"level_table_sha256":table_sha,
+            "native":native,"native_sha256":digest_file(&native,u64::MAX).unwrap(),"out":out,
+            "allow_isolated_draft":true,"all_source_intervals":true,"plan_only":true})).unwrap()).unwrap();
+        assert_eq!(answer["native_geometry_written"], false);
+        let selections = answer["source_selections"].as_array().unwrap();
+        let actual = selections
+            .iter()
+            .filter(|v| v["basis"] == "actual_dedicated_column_span_and_registered_source_table")
+            .collect::<Vec<_>>();
+        assert_eq!(actual.len(), expected);
+        assert!(actual.iter().all(|v| v["candidate_count"] == 1
+            && v["state"] == "source_span_selection_ready"
+            && v["selection"]["allowed_classes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("column"))));
+        assert!(selections
+            .iter()
+            .filter(|v| v["source_interval_key"] == "roof")
+            .all(|v| {
+                !v["selection"]["allowed_classes"]
+                    .as_array()
+                    .is_some_and(|classes| classes.contains(&json!("column")))
+            }));
+        assert_eq!(digest_file(&table, u64::MAX).unwrap(), table_sha);
+        assert_eq!(digest_file(&result, u64::MAX).unwrap(), result_sha);
+    }
+
+    #[test]
     #[ignore = "requires retained source-only local case, table and native carrier"]
     fn actual_retained_column_member_endpoint_plan() {
         let result = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_MEMBER_CASE_RESULT").unwrap());
@@ -1613,5 +2282,51 @@ mod vertical_member_tests {
                 .is_empty());
             assert_eq!(m["measurement_verified"], false);
         }
+    }
+}
+
+#[cfg(test)]
+mod autonomous_reference_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained owner case and grid inventory; no source reparse"]
+    fn actual_retained_autonomous_same_title_scope_selection() {
+        let input =
+            PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_AUTONOMOUS_SCOPE_INPUT").unwrap());
+        let inv =
+            PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_AUTONOMOUS_SCOPE_INVENTORY").unwrap());
+        let a = std::env::var("TOMOAI_ACTUAL_AUTONOMOUS_SCOPE_INPUT_SHA").unwrap();
+        let b = std::env::var("TOMOAI_ACTUAL_AUTONOMOUS_SCOPE_INVENTORY_SHA").unwrap();
+        assert_eq!(digest_file(&input, u64::MAX).unwrap(), a);
+        assert_eq!(digest_file(&inv, u64::MAX).unwrap(), b);
+        let owner = read_json(&input).unwrap();
+        let inventory = read_json(&inv).unwrap();
+        let scopes = inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+            .as_array()
+            .unwrap();
+        let (strict, strict_evidence) = choose_reference_scope(scopes, &owner["owner_hints"]);
+        assert!(strict.is_none());
+        assert_eq!(strict_evidence["owner_selection_required"], true);
+        let (auto, evidence) = choose_reference_scope_mode(
+            scopes,
+            &owner["owner_hints"],
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert!(auto.is_some());
+        assert_eq!(
+            evidence["basis"],
+            "autonomous_same_actual_title_same_nominal_frame_inference"
+        );
+        assert_eq!(evidence["source_assumption"]["assumed"], true);
+        assert_eq!(evidence["source_assumption"]["measurement_verified"], false);
+        assert!(
+            evidence["actual_autonomous_scope_ranking"]["candidates"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 1
+        );
+        assert_eq!(digest_file(&input, u64::MAX).unwrap(), a);
+        assert_eq!(digest_file(&inv, u64::MAX).unwrap(), b);
     }
 }
