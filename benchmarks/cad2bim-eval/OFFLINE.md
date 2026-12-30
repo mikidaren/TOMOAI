@@ -1,0 +1,23 @@
+# Disconnected batch rehearsal
+
+Use Python 3.12 with the sibling requirements installed before disconnecting. To stage wheels, run `python -m pip download --only-binary=:all: -r requirements.txt -d WHEELS` on a matching online machine. Then use `python -m pip install --no-index --find-links WHEELS -r requirements.txt` offline. Run from tools/cad2bim-harness. Use dedicated, private, non-overlapping directories outside Git. Never commit drawings, model answers, reports, logs or archives.
+
+```sh
+python smoke_cases.py --out-dir CASES
+python run_batch.py --cases-dir CASES --out-dir RUN --tomoai PATH_TO_TOMOAI --tomo3d PATH_TO_TOMO3D --timeout 600 --memory-mb 8192
+python package_ifc.py --cases-dir RUN/products --archive RUN/models.zip --out-dir REVIEW
+```
+
+The first command is optional. It creates two open pavilions from the E2 scale family with different column sections, GBK plan titles, explicit grid orientation, elevation labels and a structural level schedule. These exercise reconstruction even when the full stress suite stops during registration. For a real batch supply an immediate directory per case. Each needs instruction.md and a pair named architecture.dxf and structure.dxf together in input/ or beside the instruction. Case names are portable ASCII alphanumeric slugs with optional internal hyphens and underscores. Leading zeroes are retained. No reference is staged or read by run_batch.
+
+Explicit binaries take priority over TOMOAI_CLI and TOMO3D_CLI, then PATH (tomoai and tomo3d or tomo-cli). Use trusted standalone executables. The isolated cad2bim help must advertise the offline positional interface and zero provider calls. The harness selects autonomous_complete and supplies source time and axis tolerance flags only when advertised. Unknown contracts fail closed. The model and the independent native lint invocation each receive a fresh copy of the executable and necessary inputs.
+
+## Guarantees and limits
+
+- Windows uses a fresh AppContainer profile, checks the suspended child's token, SID and empty capability list, and terminates the job on exit. ACL and integrity changes are limited to temporary copies. Linux requires unshare with user, network and PID namespaces. The launcher checks for a changed network namespace before exec. Neither backend falls back to ordinary execution. The harness does not disable host networking or require a live internet probe.
+- This isolates trusted command trees from external IP networking. It is not a sandbox for hostile code, files, local IPC or other host services. Use local disks, a disconnected host for final rehearsals, one writer per output tree and a trusted Python environment. Python E1 and packaging run locally outside the child isolation. No provider credentials or proxy environment is forwarded.
+- Timeout is per command, including launch. RSS is summed over the observed process tree at roughly 25 ms intervals in bytes. Shared memory can count twice and transient spikes can be missed. The MiB limit is a watchdog, not a kernel quota. File copying, Python validation and ZIP reread are outside that budget.
+- health.json is checkpointed after each case. It records SHA-256 input and executable pins, receipts, sampled RSS, time, model state, component counts, E1 issues and native lint. Inspect logs-*/CASE/ATTEMPT for raw streams, result.json and diagnostic candidates. Receipt paths into disposable working directories expire. Rerun the same command with --resume to reuse only matching validated files. A changed input, binary, contract, limit, repeat count or product invalidates reuse.
+- Exit 0 means all expected IFCs passed provenance, native verified IFC4 with no issues, E1 and flat ZIP reread. Always inspect complete_claims and compare against independent answers before accepting a reconstruction. Partial models can pass file validation. The archive contains only CASE.ifc files. Exit 2 flags a failed batch. A failed case cannot publish a partial archive. Never submit loose products from a prior run.
+- Use --repeat 2 for a strict byte-for-byte rerun. SHA disagreement blocks publication even if the geometry still matches. The first mismatch gets an E1 repeat-score.json and repeat_geometry_f1_percent. No GUIDs, names or placements are rewritten. For an unchanged set of products the ZIP uses stable ordering and timestamps.
+- On Windows set TOMO_REQUIRE_APPCONTAINER=1 before unittest discovery for mandatory isolation and watchdog tests. Windows managed sessions that cannot create fresh AppContainer profiles must run this test in a context that can. Linux requires enabled unprivileged user namespaces.

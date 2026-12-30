@@ -5,7 +5,7 @@ On resume fetch origin main, read this file on origin/main, inspect active workt
 - [x] E1 · Independent IFC reader, eight-class spatial scores and validation. Base `fa03107aab576fad169c22557a126543920467e5`. [PR 214](https://github.com/mikidaren/TOMOAI/pull/214). Local handoff, Ruff and 17 tests passed. See [commands and scoring policy](README.md).
 - [x] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
 - [x] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
-- [ ] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
+- [x] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
 - [ ] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
 - [ ] E5 · Read-only evidence extractor and six construction knowledge contracts. Record precision, recall, elapsed time, sidecar hashes, micrometre ranges and contacts.
 - [ ] E6 · BASELINE.md with ten-by-eight thresholds, memory and runtime budgets. Rehearse generation, disconnected execution, scoring and diagnostic report.
@@ -42,4 +42,12 @@ Base `e075fe2c62ba10093a8f1812f05e90b65bcb05cd`. [PR 215](https://github.com/mik
 
 The optional 120-storey family generated 6,240 net solids. A first 250 mm square grid exceeded the exact reader budget. The delivered 300 × 250 field with split edge bays uses no padding, 45,585,957 bytes and 353,160 curves in architecture, 43,112,482 bytes and 351,836 curves in structure. The large reference also passed native lint and E1 with 100.00. These are ingestion tests, not model reconstruction scores.
 
-Next entry is E3. Probe the offline subcommand with `tomoai cad2bim --help`, require provider_calls=0 and verify isolation separately. Read only drawings and instructions during reconstruction. Never feed the reference into the model.
+## E3 evidence
+
+Base `5e81a52c07392181aea61b967d32296f72656cf0`. Branch eval/offline-batch. [Rehearsal instructions](OFFLINE.md). Windows token-verified zero-capability AppContainer with the E2 native binary and offline tomoai SHA-256 `15d5b105022f2d2274c9ba72d6774ac417f53086596247471b5a2f40e7d877c8`. All model calls reported zero providers. Linux namespace behavior awaits a Linux host.
+
+- Original E2 ten ran in 55.51 s summed case time, peak sampled tree RSS 45,174,784 bytes. All ten stopped at unresolved_reference_scope, exit 3, no IFC, no ZIP. The ten independently generated references passed isolated lint, E1 and identical repack checks separately. They were never used as predictions.
+- Two additional open pavilion cases with explicit grid, plan titles and elevation schedules produced verified partial IFC4 files in 16.27 and 16.21 s, peak sampled RSS 69,414,912 bytes. Each had 24 columns only, 49.75 E1 against its answer. ZIP 25,162 bytes passed reread and both products resumed with the same archive SHA. Two real 2 s timeouts stopped at 2.015 and 2.032 s. A simulated first-case timeout allowed the next case and successful resume.
+- Repeat generation changed IFC bytes in both cases (including GlobalIds). Cross-run E1 100.00 each. The strict repeat gate refused the ZIP. A wall-bearing probe passed E1 but failed native verification with body_geometry_unverified. No override.
+
+Next entry is E4. Use injected failures to validate attribution independently of reconstruction. Keep missing E2 predictions explicit in E6.
