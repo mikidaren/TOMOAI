@@ -1053,6 +1053,48 @@ mod retained_inventory_snapshot_tests {
             let second = load_inventory(&pin, &native, &native_sha).unwrap();
             assert!(Arc::ptr_eq(&first, &second));
             eprintln!("exact repeat load seconds={}", t.elapsed().as_secs_f64());
+            // Optional actual, already registered source scope. Compare two
+            // candidate DTOs and mutate the returned copy, never the cache.
+            if let Ok(scope_id) = std::env::var("TOMOAI_ACTUAL_CACHE_SCOPE_ID") {
+                let scope = first["sheet_grid_scopes"]["sheet_grid_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["sheet_grid_candidate_id"] == scope_id)
+                    .unwrap();
+                let bounds: [f64; 4] =
+                    serde_json::from_value(scope["grid_bounds_xy_m"].clone()).unwrap();
+                let transform = &scope["nominal_mapping"];
+                let classes = vec!["wall".to_owned(), "door".to_owned(), "window".to_owned()];
+                let t = std::time::Instant::now();
+                let expected = scoped_component_candidates_cached(
+                    &first, &scope_id, bounds, 0.0005, transform, &classes,
+                )
+                .unwrap();
+                eprintln!(
+                    "actual initial scope extraction seconds={}",
+                    t.elapsed().as_secs_f64()
+                );
+                let t = std::time::Instant::now();
+                let mut repeat = scoped_component_candidates_cached(
+                    &first, &scope_id, bounds, 0.0005, transform, &classes,
+                )
+                .unwrap();
+                eprintln!(
+                    "actual repeat scope extraction seconds={}",
+                    t.elapsed().as_secs_f64()
+                );
+                assert_eq!(expected, repeat);
+                repeat["connected_line_candidates"] = json!([]);
+                assert_eq!(
+                    expected,
+                    scoped_component_candidates_cached(
+                        &first, &scope_id, bounds, 0.0005, transform, &classes
+                    )
+                    .unwrap()
+                );
+            }
+
             let mut wrong = InventoryCacheKey {
                 pin: pin.clone(),
                 native: pin.source_native.clone().unwrap_or_else(|| native.clone()),
