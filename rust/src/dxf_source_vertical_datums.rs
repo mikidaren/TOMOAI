@@ -1074,8 +1074,58 @@ fn direct_finished_plan_datums(
             .map(|(z, e)| (key.clone(), z, e))
             .or_else(|| numeric_structural(*ffl).map(|(k, e)| (k, *ffl, e)));
         let next = format!("floor_{}", n + 1);
-        let upper = named_structural(&next)
-            .map(|(z, e)| (next.clone(), z, e))
+        // An actual named interval's upper endpoint is the source top of
+        // this storey even when its lower endpoint is a foundation-top row,
+        // or the next FFL differs from its structural elevation.
+        let intervals = table["consensus_interval_rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["interval_key"] == key && r["state"] == "consistent_source_structural_interval"
+            })
+            .collect::<Vec<_>>();
+        let interval_upper = if let [interval] = intervals.as_slice() {
+            interval["upper_level_key"]
+                .as_str()
+                .zip(interval["upper_elevation_m"].as_f64().and_then(mm))
+                .and_then(|(upper_key, top)| {
+                    let rows = table["consensus_level_rows"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|r| {
+                            r["level_key"] == upper_key
+                                && r["table_role"] == "structural_elevation"
+                                && r["state"] == "consistent_source_table_elevation"
+                        })
+                        .collect::<Vec<_>>();
+                    let [row] = rows.as_slice() else { return None };
+                    (row["nominal_elevation_m"].as_f64().and_then(mm) == Some(top)).then(|| {
+                        (
+                            upper_key.to_owned(),
+                            top,
+                            json!({"actual_source_interval":interval,"actual_source_level":row}),
+                        )
+                    })
+                })
+        } else {
+            None
+        };
+        let has_later_source_floor = levels.keys().any(|i| i > n)
+            || datum["paired_architectural_structural_datums"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|r| {
+                    r["level_key"]
+                        .as_str()
+                        .and_then(|k| k.strip_prefix("floor_"))
+                        .and_then(|i| i.parse::<u32>().ok())
+                        .is_some_and(|i| i > *n)
+                });
+        let upper = interval_upper
+            .or_else(|| named_structural(&next).map(|(z, e)| (next.clone(), z, e)))
             .or_else(|| {
                 levels
                     .get(&(n + 1))
@@ -1083,7 +1133,7 @@ fn direct_finished_plan_datums(
             })
             .or_else(|| {
                 // Do not skip an existing ordinary source floor or invent a roof.
-                if levels.keys().any(|i| i > n) {
+                if has_later_source_floor {
                     return None;
                 }
                 ["attic", "roof"]
@@ -1092,7 +1142,7 @@ fn direct_finished_plan_datums(
                     .filter(|(_, z, _)| z > ffl)
                     .min_by_key(|(_, z, _)| *z)
             });
-        if !levels.keys().any(|i| i > n) {
+        if !has_later_source_floor {
             let domains = actual_roof_local_domains(inv, reg, *ffl);
             if !domains.is_empty() {
                 let assumption=SourceAssumption::new(SourceResolutionMode::AutonomousComplete,SourceAssumptionBasis::SourceSupportedInference,vec![ffl_refs.clone(),json!(scope),json!(domains)],"Actual registered last ordinary floor and separate closed roof domains with local authored elevation/roof-role markers; use distinct nominal architectural upper endpoints, not a uniform structural height.".into());
@@ -1313,6 +1363,49 @@ mod direct_finished_plan_tests {
             "direct source datum pairs: {}",
             got.len()
         );
+        if let Ok(key) = std::env::var("TOMOAI_ACTUAL_DIRECT_EXPECT_OWNER_INTERVAL_KEY") {
+            let row = got
+                .iter()
+                .find(|r| r["level_key"] == key)
+                .expect("actual direct owner floor");
+            let interval = table["consensus_interval_rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| {
+                    r["interval_key"] == key
+                        && r["state"] == "consistent_source_structural_interval"
+                })
+                .unwrap();
+            let owner_row = owner["owner_hints"]["finished_level_elevations"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["label"].as_str().and_then(named_key).as_deref() == Some(key.as_str()))
+                .unwrap();
+            assert_eq!(row["state"], "nominal_source_owner_finished_datum");
+            assert_eq!(
+                row["architectural_elevation_mm"].as_i64(),
+                owner_row["elevation_m"].as_f64().and_then(mm)
+            );
+            assert!(
+                row["structural_datum_mm"].is_null(),
+                "do not equate foundation top with floor structure"
+            );
+            assert_eq!(
+                row["upper_structural_level_key"],
+                interval["upper_level_key"]
+            );
+            assert_eq!(
+                row["upper_structural_datum_mm"].as_i64(),
+                interval["upper_elevation_m"].as_f64().and_then(mm)
+            );
+            assert!(row["actual_architectural_scope_id"].is_string());
+            eprintln!(
+                "actual owner interval {} FFL {} top {} unknown lower retained",
+                key, row["architectural_elevation_mm"], row["upper_structural_datum_mm"]
+            );
+        }
         if let Ok(expected) = std::env::var("TOMOAI_ACTUAL_DIRECT_REGIONAL_COUNT") {
             let expected: usize = expected.parse().unwrap();
             let regional = got
