@@ -21,11 +21,11 @@ def problem(code, message):
     return {"severity": "error", "code": code, "id": None, "message": message}
 
 
-def load(path):
+def load(path, observe=None):
     if not path.is_file():
         return {}, [problem("missing_file", "IFC input missing")]
     try:
-        return read_model(path)
+        return read_model(path, observe)
     except (RuntimeError, ValueError, OSError, ifcopenshell.Error) as exc:
         return {}, [problem("read_failed", f"{type(exc).__name__}: {exc}")]
 
@@ -57,7 +57,14 @@ def has_errors(issues):
     return any(x["severity"] == "error" for x in issues)
 
 
-def evaluate(candidate, reference=None, pitch=25):
+def evaluate(
+    candidate,
+    reference=None,
+    pitch=25,
+    *,
+    observe_candidate=None,
+    observe_reference=None,
+):
     start = perf_counter()
     report = {
         "pitch_mm": pitch,
@@ -69,13 +76,13 @@ def evaluate(candidate, reference=None, pitch=25):
         "reference_issues": [],
     }
     try:
-        cand, issues = load(candidate)
+        cand, issues = load(candidate, observe_candidate)
         report["candidate_issues"] = issues
         report["counts"] = {k: len(cand.get(k, [])) for k in CLASSES}
         if reference is None:
             report["status"] = "invalid_candidate" if has_errors(issues) else "valid"
             return report
-        ref, errors = load(reference)
+        ref, errors = load(reference, observe_reference)
         report["reference_issues"] = errors
         if has_errors(errors):
             report["status"] = "invalid_reference"
