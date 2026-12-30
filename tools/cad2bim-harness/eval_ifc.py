@@ -21,11 +21,11 @@ def problem(code, message):
     return {"severity": "error", "code": code, "id": None, "message": message}
 
 
-def load(path, observe=None):
+def load(path, observe=None, *, mode="prediction")
     if not path.is_file():
         return {}, [problem("missing_file", "IFC input missing")]
     try:
-        return read_model(path, observe)
+        return read_model(path, observe, mode=mode)
     except (RuntimeError, ValueError, OSError, ifcopenshell.Error) as exc:
         return {}, [problem("read_failed", f"{type(exc).__name__}: {exc}")]
 
@@ -82,7 +82,7 @@ def evaluate(
         if reference is None:
             report["status"] = "invalid_candidate" if has_errors(issues) else "valid"
             return report
-        ref, errors = load(reference, observe_reference)
+        ref, errors = load(reference, observe_reference, mode="reference")
         report["reference_issues"] = errors
         if has_errors(errors):
             report["status"] = "invalid_reference"
