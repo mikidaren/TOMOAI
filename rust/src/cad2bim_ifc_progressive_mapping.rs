@@ -157,6 +157,7 @@ struct StoreyClaim {
     basis: String,
     nominal_mm: i64,
     pair: Option<DatumPair>,
+    owner_upper: Option<(String, String, i64)>,
 }
 // A plate's top belongs to a source structural interval. Its product
 // containment belongs to the actual occupied lower physical level.
@@ -312,7 +313,49 @@ fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> 
     sources.sort();
     let structural = sources.iter().find(|(id, _, _)| id == "structural")?;
     sources.iter().find(|(id, _, _)| id == "architectural")?;
+    // The owner FFL may be known even where the structural lower datum is
+    // a foundation top. Match the witnessed upper endpoint of that interval.
+    let owner_upper = (|| {
+        if basis != "owner_finished_floor" {
+            return None;
+        }
+        let e = &c["vertical_datum_evidence"];
+        let u = &e["upper"];
+        let key = u["level_key"].as_str()?;
+        let mm = u["nominal_elevation_mm"].as_i64()?;
+        if e["table_source_id"] != "structural"
+            || e["table_source_sha256"] != structural.1.as_str()
+            || scope["vertical_level_binding"]["upper_level_key"] != key
+            || mm <= nominal_mm
+            || u["actual_source_row_count"].as_u64()? == 0
+            || matching
+                .iter()
+                .any(|s| s["vertical_level_binding"]["upper_level_key"] != key)
+        {
+            return None;
+        }
+        Some((
+            e["source_level_table_receipt_sha256"].as_str()?.to_owned(),
+            key.to_owned(),
+            mm,
+        ))
+    })();
     let (key, pair) = match role {
+        "architectural" if basis == "owner_finished_floor" => {
+            let (_, upper, _) = owner_upper.as_ref()?;
+            let key = logical.strip_prefix("architectural_")?;
+            if upper != &format!("interval_{key}_upper")
+                || c["vertical_datum_evidence"]["mode"] != "owner_bottom_to_structure_top"
+                || !c["vertical_datum_evidence"]["lower"].is_null()
+                || !scope["vertical_level_binding"]["lower_level_key"].is_null()
+                || collection["architectural_datum_receipt"]["sha256"]
+                    .as_str()?
+                    .is_empty()
+            {
+                return None;
+            }
+            (key, None)
+        }
         "architectural" if basis == "source_architectural_finished_floor_candidate" => {
             let key = scope["architectural_level_key"].as_str()?;
             if logical != format!("architectural_{key}")
@@ -371,6 +414,7 @@ fn component_storey_claim(c: &Value, collection: &Value) -> Option<StoreyClaim> 
         basis: basis.to_owned(),
         nominal_mm,
         pair,
+        owner_upper,
     })
 }
 
@@ -568,12 +612,20 @@ fn shared_level_datum(claims: &[&StoreyClaim]) -> Option<(i64, Option<DatumPair>
         });
         compatible.then_some((pair.architectural_mm, Some(pair.clone())))
     } else {
-        // Source-only same-role stages of the same key at exactly the same
-        // datum share a storey. No cross-role merge without a paired source.
-        claims
-            .iter()
-            .all(|c| c.role == first.role && c.nominal_mm == first.nominal_mm)
-            .then_some((first.nominal_mm, None))
+        // Cross-role owner floors require the same actual table and upper
+        // interval witness. The unknown lower endpoint stays unknown.
+        let same_owner_interval = first.owner_upper.as_ref().is_some_and(|upper| {
+            claims.iter().all(|c| {
+                c.basis == "owner_finished_floor"
+                    && c.nominal_mm == first.nominal_mm
+                    && c.owner_upper.as_ref() == Some(upper)
+            })
+        });
+        (same_owner_interval
+            || claims
+                .iter()
+                .all(|c| c.role == first.role && c.nominal_mm == first.nominal_mm))
+        .then_some((first.nominal_mm, None))
     }
 }
 
@@ -1584,7 +1636,24 @@ mod physical_storey_tests {
             .into(),
             nominal_mm,
             pair,
+            owner_upper: None,
         }
+    }
+    #[test]
+    fn owner_finished_floor_requires_same_actual_upper_interval() {
+        let mut architectural = claim("floor_1", "architectural", 0, None);
+        let mut structural = claim("floor_1", "structural", 0, None);
+        architectural.basis = "owner_finished_floor".into();
+        structural.basis = "owner_finished_floor".into();
+        let witness = ("actual-table".into(), "interval_floor_1_upper".into(), 3800);
+        architectural.owner_upper = Some(witness.clone());
+        structural.owner_upper = Some(witness);
+        assert_eq!(
+            shared_level_datum(&[&architectural, &structural]),
+            Some((0, None))
+        );
+        structural.owner_upper.as_mut().unwrap().0 = "different-table".into();
+        assert_eq!(shared_level_datum(&[&architectural, &structural]), None);
     }
     #[test]
     fn shared_source_wall_lineage_inherits_each_native_host() {
