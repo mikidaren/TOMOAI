@@ -13,6 +13,8 @@ python tools/cad2bim-harness/eval_ifc.py --candidate C.ifc --validate-only --out
 
 Use private external paths. Each immediate case directory contains `reference.ifc` and `candidate.ifc`. A single directory with that pair also works. Keep REPORT outside CASES. Validation alone reads only candidates. Each invocation replaces REPORT/score.json atomically. Do not commit reports or inputs. The terminal renders class F1 percentages with color on a TTY unless NO_COLOR is set.
 
+See [the stress library](STRESS.md) to generate paired drawings and verify references with the native CLI.
+
 ## What a score means
 
 - IfcOpenShell reads STEP geometry into world millimetres and subtracts explicit openings. Accepted header identifiers are IFC2X3 and IFC4. A single declared project length unit is required. The reader checks opposite edges and nonzero volume on each connected Body shell. Axis and FootPrint alone cannot score. An aggregate may be represented by its children. Member and plate geometry needs a classified aggregate ancestor.
