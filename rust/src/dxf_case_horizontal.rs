@@ -942,6 +942,184 @@ fn auto_default_table_horizontal(
     }
     assumptions
 }
+/// A self-contained, registered member plan does not need a separate layout
+/// and reinforcement pair. Bind its actual role-specific top note to the
+/// named structural level. The normal native extraction still determines
+/// which closed members or slab profiles can actually be authored.
+fn auto_role_local_horizontal(
+    inv: &Value,
+    scopes: &[&Value],
+    tab: &Value,
+    beams: &mut Vec<Value>,
+    slabs: &mut Vec<Value>,
+    candidates: &mut Vec<Value>,
+) -> Vec<Value> {
+    let mut assumptions = Vec::new();
+    let ordinary = |key: &str| key.starts_with("floor_") || key == "attic" || key == "roof";
+    let mut targets = Vec::new();
+    for row in tab["consensus_level_rows"].as_array().into_iter().flatten() {
+        if row["state"] != "consistent_source_table_elevation"
+            || row["table_role"] != "structural_elevation"
+        {
+            continue;
+        }
+        let Some(key) = row["level_key"].as_str().filter(|k| ordinary(k)) else {
+            continue;
+        };
+        targets.push((key, key, row, None));
+    }
+    for iv in tab["consensus_interval_rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if iv["state"] != "consistent_source_structural_interval" {
+            continue;
+        }
+        let Some(named) = iv["interval_key"].as_str().filter(|k| ordinary(k)) else {
+            continue;
+        };
+        for side in ["lower_level_key", "upper_level_key"] {
+            let Some(key) = iv[side].as_str() else {
+                continue;
+            };
+            targets.push((named, key, iv, iv["lower_level_key"].as_str()));
+        }
+    }
+    for (named, key, row, lower_key) in targets {
+        let Some(z) = actual_scope_key_z(tab, key) else {
+            continue;
+        };
+        for role in ["beam", "slab"] {
+            let target = if role == "beam" {
+                &mut *beams
+            } else {
+                &mut *slabs
+            };
+            if target.iter().any(|s| {
+                s["vertical_level_binding"]["upper_level_key"]
+                    .as_str()
+                    .and_then(|k| actual_scope_key_z(tab, k))
+                    .is_some_and(|v| (v - z).abs() < 1e-9)
+            }) {
+                continue;
+            }
+            let mut options = Vec::new();
+            for scope in scopes {
+                let titles = scope["title_candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| {
+                        let text = t["raw_text"].as_str().unwrap_or("");
+                        // Do not infer a roof slab from a generic roof layout; a role-specific slab/combined sheet must exist.
+                        if named == "roof"
+                            && role == "slab"
+                            && auto_role_title(text, role).is_none()
+                            && title_role(text, "combined").is_none()
+                        {
+                            return false;
+                        }
+                        let direct = auto_role_title(text, role)
+                            .or_else(|| title_role(text, "combined"))
+                            .or_else(|| auto_role_title(text, "plan"));
+                        direct.is_some_and(|normalized| {
+                            crate::dxf_case_input::actual_plan_title_matches(&normalized, named)
+                        })
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if titles.is_empty() {
+                    continue;
+                }
+                let role_pattern = if role == "beam" {
+                    r"(?:\u{6881}\u{9876}|beam\s+top)"
+                } else {
+                    r"(?:\u{677f}\u{9762}|slab\s+(?:top|surface))"
+                };
+                let numeric=Regex::new(&format!(r"(?i){role_pattern}\s*(?:\u{{57fa}}\u{{51c6}})?\s*(?:\u{{6807}}\u{{9ad8}}|datum|elevation)?\s*(?:\u{{5747}}\u{{4e3a}}|\u{{4e3a}}|is|[:：])?\s*(?:H\s*[=＝]\s*)?([+-]?\d+(?:\.\d+)?)\s*(mm|m|\u{{6beb}}\u{{7c73}}|\u{{7c73}})?")).unwrap();
+                let explicit = local_role_notes(inv, scopes, scope, &numeric);
+                let units = tab["actual_tables"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| r["table_role"] == "structural_elevation")
+                    .filter_map(|r| r["source_unit_to_metres"].as_f64().map(f64::to_bits))
+                    .collect::<BTreeSet<_>>();
+                let unit =
+                    (units.len() == 1).then(|| f64::from_bits(*units.iter().next().unwrap()));
+                let baseline = explicit
+                    .into_iter()
+                    .filter(|r| {
+                        r["native_label"]["native_row"]["display_text"]
+                            .as_str()
+                            .is_some_and(|text| {
+                                (unconditional_top_note(text) || authored_default_top_note(text))
+                                    && numeric.captures_iter(text).count() == 1
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                let values = baseline
+                    .iter()
+                    .map(|r| {
+                        let text = r["native_label"]["native_row"]["display_text"].as_str()?;
+                        let c = numeric.captures(text)?;
+                        // Follow authored numeric units; otherwise use an actual
+                        // unique structural table unit, not a guessed drawing scale.
+                        let scale = c
+                            .get(2)
+                            .map(|m| {
+                                if m.as_str().eq_ignore_ascii_case("mm")
+                                    || m.as_str() == "\u{6beb}\u{7c73}"
+                                {
+                                    0.001
+                                } else {
+                                    1.
+                                }
+                            })
+                            .or(unit)?;
+                        let n = c[1].parse::<f64>().ok()? * scale;
+                        n.is_finite()
+                            .then_some(if n == 0. { 0f64.to_bits() } else { n.to_bits() })
+                    })
+                    .collect::<Option<BTreeSet<_>>>();
+                let Some(values) = values else {
+                    continue;
+                };
+                if values.len() != 1
+                    || !values.iter().all(|v| (f64::from_bits(*v) - z).abs() < 1e-9)
+                {
+                    continue;
+                }
+                options.push((*scope, titles, baseline));
+            }
+            if options.len() != 1 {
+                if !options.is_empty() {
+                    candidates.push(json!({"state":"role_local_named_datum_competing_scopes","datum_key":key,"role":role,"actual_candidate_scope_ids":options.iter().map(|(s,_,_)|&s["sheet_grid_candidate_id"]).collect::<Vec<_>>() }));
+                }
+                continue;
+            }
+            let (scope, titles, baseline) = options.pop().unwrap();
+            let mut binding = json!({"mode":"top_structure_level","upper_level_key":key});
+            if let Some(lower) = lower_key {
+                binding["lower_level_key"] = json!(lower);
+            } else if let Some((lower, _)) = named_adjacent_height(tab, key) {
+                binding["lower_level_key"] = json!(lower);
+            }
+            let selection = json!({"source_id":"structural","sheet_grid_candidate_id":scope["sheet_grid_candidate_id"],"owner_nominal_level_m":z,"nominal_level_basis":"source_structural_interval_upper","logical_level_instance":named,"allowed_classes":[role],"derive_source_slab_panels":role=="slab","vertical_level_binding":binding});
+            let refs = titles
+                .into_iter()
+                .chain(baseline)
+                .chain([row.clone()])
+                .collect();
+            let a=auto_source_assumption(refs,&selection,"Independent registered member plan with its own actual role and unique upper-elevation baseline matching the named structural datum. Only source-supported native member geometry is eligible; roof shape and local exceptions remain independent.");
+            candidates.push(json!({"state":"autonomous_role_local_named_datum","selection":selection,"source_assumption":a}));
+            target.push(selection);
+            assumptions.push(a);
+        }
+    }
+    assumptions
+}
 fn auto_source_horizontal(
     inv: &Value,
     scopes: &[&Value],
@@ -1042,6 +1220,7 @@ fn auto_source_horizontal(
     assumptions.extend(auto_named_table_horizontal(
         inv, scopes, tab, beams, slabs, candidates,
     ));
+
     // Existing independently source-bound explicit adjacent-title / shared
     // elevation rows already preserve source role, unit and scope identity.
     for (field, kind) in [
@@ -1103,6 +1282,9 @@ fn auto_source_horizontal(
             selected.push(selection);
         }
     }
+    assumptions.extend(auto_role_local_horizontal(
+        inv, scopes, tab, beams, slabs, candidates,
+    ));
     assumptions
 }
 pub fn run_horizontal_plan_request(raw: &[u8]) -> Result<Value> {
@@ -1712,5 +1894,83 @@ mod tests {
                     && a["disposition"] == "autonomous_isolated_draft"
                     && a["source_scope_id"].is_string())));
         assert_eq!(digest_file(&p, u64::MAX).unwrap(), pin);
+    }
+}
+
+#[cfg(test)]
+mod role_local_horizontal_tests {
+    use super::*;
+    #[test]
+    fn independent_named_beam_and_slab_scopes_do_not_need_pair() {
+        let scope = |id: &str, x: f64, title: &str| json!({"sheet_grid_candidate_id":id,"grid_bounds_xy_m":[x,0.,x+8.,8.],"title_candidates":[{"raw_text":title,"distance_to_grid_bounds_m":0.}]});
+        let beam = scope("b", 0., "second floor beam reinforcement plan");
+        let slab = scope("s", 30., "third floor slab reinforcement plan");
+        let label = |x, text| json!({"native_row":{"display_text":text,"nominal_world_anchor_metres":[x,4.,0.]}});
+        let inv = json!({"native_label_evidence":{"labels":[label(2.,"beam top elevation: 2800 mm"),label(32.,"slab top elevation: 6.1 m")]}});
+        let tab = json!({"consensus_level_rows":[{"level_key":"floor_2","state":"consistent_source_table_elevation","table_role":"structural_elevation","nominal_elevation_m":2.8},{"level_key":"floor_3","state":"consistent_source_table_elevation","table_role":"structural_elevation","nominal_elevation_m":6.1}]});
+        let (mut b, mut s, mut c) = (vec![], vec![], vec![]);
+        let got = auto_role_local_horizontal(&inv, &[&beam, &slab], &tab, &mut b, &mut s, &mut c);
+        assert_eq!(got.len(), 2);
+        assert_eq!(b[0]["sheet_grid_candidate_id"], "b");
+        assert_eq!(s[0]["sheet_grid_candidate_id"], "s");
+        assert!(
+            s[0]["derive_source_slab_panels"] == true
+                && got.iter().all(|x| x["measurement_verified"] == false)
+        );
+    }
+    #[test]
+    #[ignore = "retained actual source scope and level receipt; no native source scan or construction"]
+    fn actual_retained_role_local_horizontal() {
+        let request = PathBuf::from(std::env::var("TOMOAI_ACTUAL_ROLE_LOCAL_REQUEST").unwrap());
+        let req = read(
+            &request,
+            &std::env::var("TOMOAI_ACTUAL_ROLE_LOCAL_REQUEST_SHA").unwrap(),
+        )
+        .unwrap();
+        let scoped = &req["scoped_registration"];
+        let source = scoped["inventories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["source_id"] == "structural")
+            .unwrap();
+        let inv = read(
+            &PathBuf::from(source["inventory"].as_str().unwrap()),
+            source["inventory_sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let registration = read(
+            &PathBuf::from(scoped["registration"].as_str().unwrap()),
+            scoped["registration_sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let table = &scoped["level_table_receipt"];
+        let levels = read(
+            &PathBuf::from(table["path"].as_str().unwrap()),
+            table["sha256"].as_str().unwrap(),
+        )
+        .unwrap();
+        let scopes = registration["source_sheet_comparisons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| {
+                s["source_id"] == "structural" && s["comparison"]["nominal_mapping"].is_object()
+            })
+            .collect::<Vec<_>>();
+        let (mut b, mut s, mut c) = (vec![], vec![], vec![]);
+        let got = auto_role_local_horizontal(&inv, &scopes, &levels, &mut b, &mut s, &mut c);
+        let min = std::env::var("TOMOAI_ACTUAL_ROLE_LOCAL_MIN")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(
+            got.len() >= min,
+            "actual role-local selections {} (beams {}, slabs {})",
+            got.len(),
+            b.len(),
+            s.len()
+        );
+        assert!(got.iter().all(|x| x["measurement_verified"] == false));
     }
 }
