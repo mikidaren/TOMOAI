@@ -79,6 +79,9 @@ fn default_time() -> u64 {
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
+fn save(path: &Path, v: &Value) -> Result<()> {
+    crate::reference_runner::write_source_json(path, v, false).map(|_| ())
+}
 fn tokens(name: &str) -> Vec<String> {
     name.to_uppercase()
         .split(|c: char| !c.is_alphanumeric())
