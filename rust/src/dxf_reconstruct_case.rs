@@ -701,6 +701,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         if let Some((env,ep))=run.step("envelope-plan","envelope-plan.json",|out|crate::dxf_case_envelope::run_envelope_plan_request(&raw(&json!({"schema":"tomoai.dxf-case-envelope-plan-request/1","native":native,"native_sha256":sha,"registration":registration,"registration_sha256":reg_sha,"source_datums":p,"source_datums_sha256":pin(&p)?,"structural_level_table":table,"structural_level_table_sha256":table_sha,"inventories":inventories,"out":out,"support_component_receipts":supports,"adjustable_window_sill_concept_mm":req["adjustable_window_sill_concept_mm"],"source_resolution_mode":mode}))?))?{
             let grouped=req["persist_append_series"]==true && mode.permits_autonomous_draft() && crate::reference_runner::native_checkpoint_context::supports_native_append_batch(&native, &sha)?;
             let mut pending=Vec::<(Value,PathBuf)>::new(); let mut group=0usize;
+            let mut envelope_wall_top_witnesses=std::collections::BTreeMap::<u32,Vec<Value>>::new();
             for row in env["actual_source_level_selections"].as_array().into_iter().flatten(){
                 if let Some(leaf)=row["request_leaf"].as_str(){
                     let planned=ep.parent().unwrap().join(leaf);
@@ -709,21 +710,37 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
                     // historical envelope chain; resume an existing supplement only.
                     let supplement_allowed = !run.root.join(format!("append-envelope-{id}.json")).exists()
                         || run.root.join(format!("envelope-jamb-walls-{id}.json")).exists();
-                    if let Some(d)=run.draft(&format!("envelope-{id}"),read(&planned)?)?{
+                    let ordinary_floor=row["level_key"].as_str().and_then(|s|s.strip_prefix("floor_")).and_then(|v|v.parse::<u32>().ok());
+                    let preceding=ordinary_floor.and_then(|n|n.checked_sub(1)).and_then(|n|envelope_wall_top_witnesses.get(&n)).cloned().unwrap_or_default();
+                    let mut envelope_request=read(&planned)?;
+                    let mut envelope_supports=supports.clone();
+                    envelope_supports.extend(preceding);
+                    envelope_request["scoped_registration"]["support_component_receipts"]=json!(envelope_supports);
+                    if let Some(d)=run.draft(&format!("envelope-{id}"),envelope_request)?{
                         let accepted=if grouped {if d.0["native_geometry_written"]==true {pending.push(d.clone());true}else{false}}else{run.append(&format!("append-envelope-{id}"),&d,&mut head)?};
+                        if accepted {
+                            if let Some(n)=ordinary_floor {
+                                envelope_wall_top_witnesses.insert(n,vec![json!({"path":d.1,"sha256":pin(&d.1)?})]);
+                            }
+                        }
                         if accepted && mode.permits_autonomous_draft() && supplement_allowed
                             && d.0["accepted_component_candidates"].as_array().into_iter().flatten().any(|c|
                                 matches!(c["class"].as_str(),Some("door"|"window")) && c["actual_opening_footprint_basis"]=="actual_source_wall_jamb_pair")
                         {
                             let mut request=read(&planned)?;
-                            let mut prior_supports=supports.clone();
+                            let mut prior_supports=envelope_supports.clone();
                             prior_supports.push(json!({"path":d.1,"sha256":pin(&d.1)?}));
                             request["scoped_registration"]["support_component_receipts"]=json!(prior_supports);
                             request["scoped_registration"]["trim_new_walls_against_verified_rectangular_supports"]=json!(true);
                             request["scoped_registration"]["selections"][0]["allowed_classes"]=json!(["wall"]);
                             request["scoped_registration"]["selections"][0]["derive_source_opening_adjacent_wall_faces"]=json!(true);
                             if let Some(supplement)=run.draft(&format!("envelope-jamb-walls-{id}"),request)?{
-                                if grouped {if supplement.0["native_geometry_written"]==true {pending.push(supplement);}} else {let _=run.append(&format!("append-envelope-jamb-walls-{id}"),&supplement,&mut head)?;}
+                                let supplement_accepted=if grouped {if supplement.0["native_geometry_written"]==true {pending.push(supplement.clone());true}else{false}} else {run.append(&format!("append-envelope-jamb-walls-{id}"),&supplement,&mut head)?};
+                                if supplement_accepted {
+                                    if let Some(n)=ordinary_floor {
+                                        envelope_wall_top_witnesses.entry(n).or_default().push(json!({"path":supplement.1,"sha256":pin(&supplement.1)?}));
+                                    }
+                                }
                             }
                         }
                     }

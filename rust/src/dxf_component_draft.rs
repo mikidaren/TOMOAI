@@ -916,6 +916,191 @@ fn collect_picks(
         });
     }
 }
+
+/// Extend a wall only across the XY intersection of its existing source
+/// footprint and a previously verified material cell whose actual top is
+/// the same floor's structural datum. Preserve gaps in the source footprint,
+/// plate holes, unsupported regions and the FFL-based opening footprint.
+fn supported_wall_base_extensions<'a>(
+    gross: &[SolidBox],
+    structure: i64,
+    finished: i64,
+    supports: impl IntoIterator<Item = &'a (SolidBox, Value)>,
+    openings: &[SolidBox],
+) -> (Vec<SolidBox>, Vec<Value>) {
+    let mut extensions = Vec::<SolidBox>::new();
+    let mut evidence = Vec::new();
+    if structure >= finished {
+        return (extensions, evidence);
+    }
+    for (support, witness) in supports {
+        if support[1][2] != structure
+            || !matches!(
+                witness["class"].as_str(),
+                Some("slab" | "beam" | "column" | "wall")
+            )
+        {
+            continue;
+        }
+        let mut used = Vec::new();
+        for wall in gross.iter().filter(|b| b[0][2] == finished) {
+            let b = [
+                [
+                    wall[0][0].max(support[0][0]),
+                    wall[0][1].max(support[0][1]),
+                    structure,
+                ],
+                [
+                    wall[1][0].min(support[1][0]),
+                    wall[1][1].min(support[1][1]),
+                    finished,
+                ],
+            ];
+            if (0..3).any(|k| b[0][k] >= b[1][k]) {
+                continue;
+            }
+            let mut pieces = vec![b];
+            // Keep an opening that begins at the finished floor open below
+            // it too; do not make a nominal wall threshold under the door.
+            for aperture in openings.iter().filter(|b| b[0][2] == finished) {
+                let cut = [
+                    [aperture[0][0], aperture[0][1], structure],
+                    [aperture[1][0], aperture[1][1], finished],
+                ];
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|b| subtract_box(b, cut))
+                    .collect();
+            }
+            for existing in &extensions {
+                pieces = pieces
+                    .into_iter()
+                    .flat_map(|b| subtract_box(b, *existing))
+                    .collect();
+            }
+            used.extend(pieces.iter().copied());
+            extensions.extend(pieces);
+        }
+        if !used.is_empty() {
+            evidence.push(json!({"verified_support_component_id":witness["component_id"],"class":witness["class"],"actual_previous_floor_key":witness["actual_previous_floor_key"],"actual_previous_wall_receipt_sha256":witness["actual_previous_wall_receipt_sha256"],"actual_support_cell_mm":support,"nominal_transition_boxes_mm":used}));
+        }
+    }
+    (extensions, evidence)
+}
+
+/// The pair and the wall's actual level binding must describe the *same*
+/// structural datum; owner FFL remains the native/IFC floor group and the
+/// coordinate basis of every filling.
+fn source_wall_base_pair(p: &Pick) -> Option<(i64, i64)> {
+    if p.class != "wall"
+        || p.candidate["nominal_level_basis"] != "source_architectural_finished_floor_candidate"
+    {
+        return None;
+    }
+    let datum = p.vertical_datum_evidence.as_ref()?;
+    let arch = &p.candidate["architectural_datum_evidence"];
+    let base = arch["structural_datum_mm"].as_i64()?;
+    let finished = arch["architectural_elevation_mm"].as_i64()?;
+    if datum["mode"] != "owner_bottom_to_structure_top"
+        || datum["lower"]["nominal_elevation_mm"].as_i64() != Some(base)
+        || p.level_elevation_mm != finished
+        || p.minimum[2] != finished
+        || base >= finished
+    {
+        return None;
+    }
+    Some((base, finished))
+}
+
+fn prepare_source_wall_base_transitions(
+    picked: &mut [Pick],
+    structural_supports: &[(SolidBox, Value)],
+    prior_wall_tops: &[(SolidBox, Value)],
+    mode: crate::source_resolution_policy::SourceResolutionMode,
+) {
+    use crate::source_resolution_policy::{SourceAssumption, SourceAssumptionBasis};
+    let openings = picked
+        .iter()
+        .filter(|p| matches!(p.class.as_str(), "door" | "window" | "curtain_wall"))
+        .flat_map(|p| {
+            p.rough_opening
+                .map(|b| vec![b])
+                .unwrap_or_else(|| p.gross_parts.clone())
+        })
+        .collect::<Vec<_>>();
+    for p in picked {
+        let Some((base, finished)) = source_wall_base_pair(p) else {
+            continue;
+        };
+        let prior_key = p.candidate["architectural_datum_evidence"]["source_level_key"]
+            .as_str()
+            .and_then(|k| k.strip_prefix("floor_"))
+            .and_then(|n| n.parse::<u32>().ok())
+            .filter(|n| *n > 1)
+            .map(|n| format!("floor_{}", n - 1));
+        let supports = structural_supports
+            .iter()
+            .filter(|(_, e)| matches!(e["class"].as_str(), Some("beam" | "column" | "slab")))
+            .chain(prior_wall_tops.iter().filter(|(_, e)| {
+                prior_key.as_deref() == e["actual_previous_floor_key"].as_str()
+                    && prior_key.is_some()
+            }));
+        let (extension, evidence) =
+            supported_wall_base_extensions(&p.gross_parts, base, finished, supports, &openings);
+        let applied = mode.permits_autonomous_draft() && !extension.is_empty();
+        let assumption = SourceAssumption::new(mode,SourceAssumptionBasis::SourceSupportedInference,
+            vec![p.candidate["architectural_datum_evidence"].clone(),json!(evidence)],
+            "Nominal wall base connection to a verified structural or preceding-wall support top within its authored XY footprint. Building finished floor and source door/window sill heights remain unchanged; no finish layer or surveyed material is inferred.".into());
+        p.candidate["actual_wall_base_transition"] = json!({
+            "state":if applied {"autonomous_supported_wall_base_extension"} else if extension.is_empty() {"structural_finish_difference_without_verified_wall_support"} else {"supported_wall_base_review_proposal"},
+            "source_finished_floor_mm":finished,"actual_same_floor_structural_top_mm":base,
+            "source_wall_profile_before_transition_mm":p.gross_parts,
+            "nominal_supported_transition_boxes_mm":extension,
+            "actual_support_intersections":evidence,"opening_floor_unchanged":true,
+            "source_assumption":(!extension.is_empty()).then_some(assumption),"measurement_verified":false
+        });
+        if applied {
+            p.minimum[2] = base;
+            let mut remaining = extension;
+            // Where the complete wall footprint has a continuous top-face
+            // witness, retain one full-height native box rather than adding
+            // a needless horizontal seam. Preserve FFL-based jamb sides
+            // wherever a source opening touches this wall; its original
+            // side cell is consumed by the existing exact host correction.
+            for wall in &mut p.gross_parts {
+                let adjacent_opening = openings.iter().any(|a| {
+                    a[0][2] >= finished
+                        && a[0][2] < wall[1][2]
+                        && (0..2).all(|k| a[0][k] <= wall[1][k] && wall[0][k] <= a[1][k])
+                });
+                if adjacent_opening {
+                    continue;
+                }
+                let needed = [
+                    [wall[0][0], wall[0][1], base],
+                    [wall[1][0], wall[1][1], finished],
+                ];
+                let uncovered = remaining.iter().fold(vec![needed], |parts, cell| {
+                    parts
+                        .into_iter()
+                        .flat_map(|b| subtract_box(b, *cell))
+                        .collect::<Vec<_>>()
+                });
+                if uncovered.is_empty() {
+                    wall[0][2] = base;
+                    remaining = remaining
+                        .into_iter()
+                        .flat_map(|b| subtract_box(b, needed))
+                        .collect();
+                }
+            }
+            // Partial or opening-adjacent supports remain exact material
+            // cells within the same logical wall. No new logical element.
+            p.gross_parts.extend(remaining);
+        }
+    }
+}
+
 pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let v = crate::request::strict_json_bounded(raw, 1024 * 1024)
         .map_err(|_| bad("DXF draft request JSON"))?;
@@ -935,6 +1120,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
     let mut design_confirmation_notices = Vec::<Value>::new();
     let mut picked = Vec::<Pick>::new();
     let mut prior_wall_trim_cells = Vec::<(SolidBox, Value)>::new();
+    let mut prior_wall_top_cells = Vec::<(SolidBox, Value)>::new();
     let mut source_joint_plate_owners = Vec::<JointPlateCells>::new();
     let joint_requested = req
         .scoped_registration
@@ -1121,6 +1307,72 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 )? != d["native_checkpoint_sha256"].as_str().unwrap_or("")
             {
                 return Err(bad("source slab support checkpoint binding differs"));
+            }
+            // A prior envelope's actual native wall tops are continuation
+            // witnesses, not wall-trim obstacles. Require the very same
+            // source registration/coordinate frame and actual bound walls.
+            let prior_walls = d["accepted_component_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| {
+                    c["class"] == "wall"
+                        && c["source_id"] == "architectural"
+                        && c["native_binding_verified"] == true
+                })
+                .collect::<Vec<_>>();
+            if !prior_walls.is_empty() && d["source_collection"] == "collection/collection.json" {
+                let collection = pin
+                    .path
+                    .parent()
+                    .unwrap()
+                    .join("collection/collection.json");
+                if crate::reference_runner::digest_file(&collection, 128 * 1024 * 1024)
+                    .ok()
+                    .as_deref()
+                    == d["source_collection_sha256"].as_str()
+                    && d["source_collection_sha256"].is_string()
+                {
+                    let source_collection = fs::read(&collection)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+                    if source_collection
+                        .as_ref()
+                        .is_some_and(|v| v["registration_sha256"] == selected.registration_sha256)
+                    {
+                        for c in prior_walls {
+                            let Some(previous_key) = c["architectural_datum_evidence"]
+                                ["source_level_key"]
+                                .as_str()
+                                .filter(|k| k.starts_with("floor_"))
+                            else {
+                                continue;
+                            };
+                            let Some(top) = c["vertical_datum_evidence"]["upper"]
+                                ["nominal_elevation_mm"]
+                                .as_i64()
+                            else {
+                                continue;
+                            };
+                            let Some(cells) = c["actual_material_boxes_mm"].as_array() else {
+                                continue;
+                            };
+                            if cells.len() as u64 != c["native_part_count"].as_u64().unwrap_or(0)
+                                || cells.len()
+                                    != c["native_occurrences"].as_array().map_or(0, Vec::len)
+                            {
+                                continue;
+                            }
+                            for cell in cells {
+                                let b: SolidBox = serde_json::from_value(cell.clone())
+                                    .map_err(|_| bad("verified prior wall top cell"))?;
+                                if b[1][2] == top && box_volume(b) > 0 {
+                                    prior_wall_top_cells.push((b,json!({"class":"wall","component_id":c["component_id"],"actual_previous_floor_key":previous_key,"actual_previous_wall_receipt_sha256":pin.sha256,"actual_material_box_mm":cell})));
+                                }
+                            }
+                        }
+                    }
+                }
             }
             accepted_supports.extend(
                 d["accepted_component_candidates"]
@@ -1878,6 +2130,14 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             );
         }
     }
+    if req.join_overlapping_material {
+        prepare_source_wall_base_transitions(
+            &mut picked,
+            &prior_wall_trim_cells,
+            &prior_wall_top_cells,
+            req.source_resolution_mode,
+        );
+    }
     let collection_pin = crate::reference_runner::digest_file(
         &req.out.join("collection/collection.json"),
         128 * 1024 * 1024,
@@ -2120,6 +2380,32 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 p.candidate["actual_adjacent_opening_candidate_ids"].clone();
         }
         entry["architectural_datum_evidence"] = p.candidate["architectural_datum_evidence"].clone();
+        if let Some(mut transition) = p.candidate.get("actual_wall_base_transition").cloned() {
+            if transition["state"] == "autonomous_supported_wall_base_extension" {
+                let low = transition["actual_same_floor_structural_top_mm"]
+                    .as_i64()
+                    .unwrap();
+                let ffl = transition["source_finished_floor_mm"].as_i64().unwrap();
+                let actual = world_parts
+                    .iter()
+                    .filter_map(|b| {
+                        let mut v = *b;
+                        v[0][2] = v[0][2].max(low);
+                        v[1][2] = v[1][2].min(ffl);
+                        (v[1][2] > v[0][2]).then_some(v)
+                    })
+                    .collect::<Vec<_>>();
+                transition["actual_retained_transition_boxes_mm"] = json!(actual);
+                transition["actual_retained_transition_volume_mm3"] = json!(actual
+                    .iter()
+                    .copied()
+                    .map(box_volume)
+                    .sum::<i128>()
+                    .to_string());
+                entry["vertical_dimension_basis"]=json!("source_finished_floor_with_verified_structure_and_preceding_wall_base_continuity");
+            }
+            entry["actual_wall_base_transition"] = transition;
+        }
         entry["prior_verified_rectangular_material_trim_volume_mm3"] =
             json!(prior_trim_volume_by_pick[i].to_string());
         entry["prior_verified_rectangular_material_trim_evidence"] = json!(prior_trim_by_pick[i]);
@@ -2160,6 +2446,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 |row| row["vertical_dimension_evidence"]["opening_vertical_evidence"]
                     .get("source_assumption")
                     .or_else(|| row["vertical_dimension_evidence"].get("source_assumption"))
+                    .or_else(|| row["actual_wall_base_transition"].get("source_assumption"))
+                    .filter(|v| v.is_object())
                     .cloned()
             )
             .collect::<Vec<_>>());
@@ -2607,5 +2895,234 @@ mod actual_supplement_role_tests {
                     && prior["native_binding_verified"] == true
                     && source_opening_candidate_matches_prior_role(c, prior)
             )));
+    }
+}
+
+#[cfg(test)]
+mod wall_base_continuity_tests {
+    use super::*;
+    #[test]
+    fn supported_wall_base_preserves_door_clearance_and_uncovered_region() {
+        let wall = [[0, 0, 3100], [1600, 200, 6000]];
+        let supports = vec![
+            (
+                [[0, 0, 2800], [800, 200, 3000]],
+                json!({"class":"slab","component_id":"plate"}),
+            ),
+            (
+                [[800, 0, 500], [1400, 200, 3000]],
+                json!({"class":"wall","component_id":"lower-wall"}),
+            ),
+            (
+                [[1400, 0, 2800], [1600, 200, 2900]],
+                json!({"class":"beam","component_id":"different-top"}),
+            ),
+        ];
+        let door = [[400, 0, 3100], [700, 200, 5200]];
+        let (cells, evidence) =
+            supported_wall_base_extensions(&[wall], 3000, 3100, &supports, &[door]);
+        assert_eq!(
+            cells.iter().copied().map(box_volume).sum::<i128>(),
+            (1400 - 300) * 200 * 100
+        );
+        assert!(cells
+            .iter()
+            .all(|b| b[0][2] == 3000 && b[1][2] == 3100 && b[1][0] <= 1400));
+        assert!(cells
+            .iter()
+            .all(|b| !box_overlap(*b, [[400, 0, 3000], [700, 200, 3100]])));
+        assert_eq!(evidence.len(), 2);
+        assert!(cells
+            .iter()
+            .enumerate()
+            .all(|(i, b)| cells[i + 1..].iter().all(|c| !box_overlap(*b, *c))));
+        assert!(
+            supported_wall_base_extensions(&[wall], 3100, 3100, &supports, &[door])
+                .0
+                .is_empty()
+        );
+    }
+    #[test]
+    fn wall_transition_does_not_shift_level_group_or_filling_origin() {
+        use crate::source_resolution_policy::SourceResolutionMode;
+        let wall = |x0, x1| Pick {
+            candidate: json!({"nominal_level_basis":"source_architectural_finished_floor_candidate","architectural_datum_evidence":{"source_level_key":"floor_3","structural_datum_mm":5500,"architectural_elevation_mm":5580}}),
+            source_id: "architectural".into(),
+            class: "wall".into(),
+            minimum: [x0, 0, 5580],
+            maximum: [x1, 200, 8100],
+            gross_parts: vec![[[x0, 0, 5580], [x1, 200, 8100]]],
+            rough_opening: None,
+            group: "level-group".into(),
+            level_elevation_mm: 5580,
+            residual_mm: 0.,
+            closure_assumed: false,
+            source_scope_id: Some("plan".into()),
+            vertical_dimension_evidence: None,
+            vertical_datum_evidence: Some(
+                json!({"mode":"owner_bottom_to_structure_top","lower":{"nominal_elevation_mm":5500}}),
+            ),
+        };
+        let mut door = wall(1000, 1400);
+        door.class = "door".into();
+        door.rough_opening = Some([[1000, 0, 5580], [1400, 200, 7680]]);
+        let prior = vec![(
+            [[0, 0, 5400], [2200, 200, 5500]],
+            json!({"class":"wall","actual_previous_floor_key":"floor_2","component_id":"previous"}),
+        )];
+        let mut picks = vec![wall(0, 1000), wall(1600, 2200), door];
+        let original = picks.clone();
+        let mut strict = picks.clone();
+        prepare_source_wall_base_transitions(
+            &mut strict,
+            &[],
+            &prior,
+            SourceResolutionMode::StrictReview,
+        );
+        assert_eq!(strict[0].gross_parts, original[0].gross_parts);
+        prepare_source_wall_base_transitions(
+            &mut picks,
+            &[],
+            &prior,
+            SourceResolutionMode::AutonomousComplete,
+        );
+        // Opening-adjacent jamb keeps its original full-height side cell.
+        assert!(picks[0].gross_parts.contains(&original[0].gross_parts[0]));
+        assert_eq!(picks[0].minimum[2], 5500);
+        // Independent fully supported wall remains one continuous box.
+        assert_eq!(
+            picks[1].gross_parts,
+            vec![[[1600, 0, 5500], [2200, 200, 8100]]]
+        );
+        assert_eq!(picks[2].rough_opening, original[2].rough_opening);
+        assert_eq!(picks[2].minimum, original[2].minimum);
+        assert!(picks
+            .iter()
+            .all(|p| p.group == "level-group" && p.level_elevation_mm == 5580));
+    }
+    #[test]
+    #[ignore = "actual retained verified material receipts; no source scan or native writes"]
+    fn actual_retained_wall_base_continuity() {
+        let path = PathBuf::from(std::env::var("TOMOAI_ACTUAL_WALL_CONTINUITY_PRIOR").unwrap());
+        let pin = std::env::var("TOMOAI_ACTUAL_WALL_CONTINUITY_PRIOR_SHA").unwrap();
+        assert_eq!(
+            crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
+            pin
+        );
+        let prior: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(prior["native_graph_verified"], true);
+        let mut structure = Vec::new();
+        let mut floors = BTreeMap::<u32, Vec<Value>>::new();
+        for stage in prior["stages"].as_array().unwrap() {
+            let path = PathBuf::from(stage["component_draft_path"].as_str().unwrap());
+            assert_eq!(
+                crate::reference_runner::digest_file(&path, u64::MAX).unwrap(),
+                stage["component_draft_sha256"].as_str().unwrap()
+            );
+            let draft: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(draft["native_geometry_written"], true);
+            for row in draft["accepted_component_candidates"].as_array().unwrap() {
+                assert_eq!(row["native_binding_verified"], true);
+                if matches!(row["class"].as_str(), Some("slab" | "beam" | "column")) {
+                    for b in row["actual_material_boxes_mm"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                    {
+                        structure.push((
+                            serde_json::from_value::<SolidBox>(b.clone()).unwrap(),
+                            json!({"class":row["class"],"component_id":row["component_id"]}),
+                        ));
+                    }
+                }
+                if let Some(n) = row["architectural_datum_evidence"]["source_level_key"]
+                    .as_str()
+                    .and_then(|k| k.strip_prefix("floor_"))
+                    .and_then(|n| n.parse::<u32>().ok())
+                {
+                    floors.entry(n).or_default().push(row.clone());
+                }
+            }
+        }
+        let mut full = 0usize;
+        let mut partial = 0usize;
+        for (n, rows) in &floors {
+            let Some(previous) = n.checked_sub(1).and_then(|i| floors.get(&i)) else {
+                continue;
+            };
+            let mut support = structure.clone();
+            for w in previous.iter().filter(|r| r["class"] == "wall") {
+                for b in w["actual_material_boxes_mm"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    support.push((
+                        serde_json::from_value::<SolidBox>(b.clone()).unwrap(),
+                        json!({"class":"wall","component_id":w["component_id"]}),
+                    ));
+                }
+            }
+            let openings = rows
+                .iter()
+                .filter(|r| {
+                    matches!(
+                        r["class"].as_str(),
+                        Some("door" | "window" | "curtain_wall")
+                    )
+                })
+                .flat_map(|r| {
+                    serde_json::from_value::<SolidBox>(r["rough_opening_world_bounds_mm"].clone())
+                        .map(|b| vec![b])
+                        .unwrap_or_else(|_| {
+                            serde_json::from_value(r["actual_material_boxes_mm"].clone())
+                                .unwrap_or_default()
+                        })
+                })
+                .collect::<Vec<_>>();
+            for wall in rows.iter().filter(|r| r["class"] == "wall") {
+                let Some(fin) =
+                    wall["architectural_datum_evidence"]["architectural_elevation_mm"].as_i64()
+                else {
+                    continue;
+                };
+                let Some(base) =
+                    wall["architectural_datum_evidence"]["structural_datum_mm"].as_i64()
+                else {
+                    continue;
+                };
+                if fin <= base {
+                    continue;
+                }
+                for b in wall["gross_source_profile_boxes_mm"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    let b: SolidBox = serde_json::from_value(b.clone()).unwrap();
+                    if b[0][2] != fin {
+                        continue;
+                    }
+                    let (ext, _) =
+                        supported_wall_base_extensions(&[b], base, fin, &support, &openings);
+                    let covered = ext.iter().copied().map(box_volume).sum::<i128>();
+                    let requested = box_volume([[b[0][0], b[0][1], base], [b[1][0], b[1][1], fin]]);
+                    if covered == requested {
+                        full += 1;
+                    } else if covered > 0 {
+                        partial += 1;
+                    }
+                }
+            }
+        }
+        let minimum = std::env::var("TOMOAI_ACTUAL_WALL_CONTINUITY_MIN_FULL")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(
+            full >= minimum,
+            "actual supported full wall cells {full}, partial {partial}"
+        );
+        eprintln!("actual retained full wall base continuity cells {full}, partial {partial}; not a fresh native output");
     }
 }
