@@ -1840,6 +1840,14 @@ mod physical_storey_tests {
             .iter()
             .filter(|s| s["kind"] == "storey")
             .collect::<Vec<_>>();
+        eprintln!(
+            "actual retained storeys: {}",
+            json!(levels.iter().map(|s| {
+            let parts = rows(&prepared.manifest["mapping"]["occurrences"]).unwrap();
+            json!({"id":s["id"],"name":s["name"],"elevation_m":s["world_frame"]["origin"]["z"],
+                "actual_part_count":parts.iter().filter(|p| p["storey_id"] == s["id"]).count()})
+        }).collect::<Vec<_>>())
+        );
         assert_eq!(levels.len(), expected_levels);
         assert_eq!(
             levels
