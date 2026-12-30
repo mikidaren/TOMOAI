@@ -334,16 +334,17 @@ fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Val
     let Some(first) = anchor["elevation_m"].as_f64().and_then(mm) else {
         return vec![];
     };
-    let mut floors = BTreeMap::<u32, (i64, &Value)>::new();
-    let mut roof = None;
+    // Ordered source tables preserve each interval endpoint's own identity
+    // (including the shared upper/lower datum in adjacent intervals). Read
+    // the actual raw floor label instead of interpreting the opaque endpoint
+    // key as an ordinary floor name. Keep both independently pinned rows.
+    let mut named_rows = BTreeMap::<String, (i64, Vec<&Value>)>::new();
     for row in table["consensus_level_rows"]
         .as_array()
         .into_iter()
         .flatten()
     {
-        if row["state"] != "consistent_source_table_elevation"
-            || row["table_role"] != "structural_elevation"
-        {
+        if row["table_role"] != "structural_elevation" {
             continue;
         }
         if row["actual_source_rows"]
@@ -357,26 +358,47 @@ fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Val
         let Some(key) = row["level_key"].as_str() else {
             continue;
         };
+        let semantic = if key.starts_with("interval_") {
+            let labels = row["actual_source_rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| r["raw_level_label"].as_str().and_then(named_key))
+                .collect::<Option<BTreeSet<_>>>();
+            let Some(labels) = labels else {
+                continue;
+            };
+            if labels.len() != 1 {
+                continue;
+            }
+            labels.into_iter().next().unwrap()
+        } else {
+            key.to_owned()
+        };
+        if !(semantic.starts_with("floor_") || semantic == "roof") {
+            continue;
+        }
+        if row["state"] != "consistent_source_table_elevation" {
+            return vec![];
+        }
         let Some(z) = row["nominal_elevation_m"].as_f64().and_then(mm) else {
             continue;
         };
-        if let Some(n) = key
-            .strip_prefix("floor_")
-            .and_then(|s| s.parse::<u32>().ok())
-        {
-            if floors.insert(n, (z, row)).is_some() {
-                return vec![];
-            }
-        } else if key == "roof" {
-            if roof.replace((z, row)).is_some() {
-                return vec![];
-            }
+        let entry = named_rows.entry(semantic).or_insert_with(|| (z, vec![]));
+        if entry.0 != z {
+            return vec![];
         }
+        entry.1.push(row);
     }
+    let roof = named_rows.remove("roof");
+    let floors = named_rows
+        .into_iter()
+        .filter_map(|(key, rows)| Some((key.strip_prefix("floor_")?.parse::<u32>().ok()?, rows)))
+        .collect::<BTreeMap<_, _>>();
     if floors.len() < 3 || floors.keys().copied().ne(1..=floors.len() as u32) {
         return vec![];
     }
-    let ordered = floors.values().copied().collect::<Vec<_>>();
+    let ordered = floors.values().collect::<Vec<_>>();
     if ordered.windows(2).any(|w| w[0].0 >= w[1].0) {
         return vec![];
     }
@@ -432,9 +454,16 @@ fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Val
         .iter()
         .enumerate()
         .skip(1)
-        .map(|(i, (z, row))| (format!("floor_{}", i + 1), *z, *row, confirmed.clone()))
+        .map(|(i, (z, rows))| {
+            (
+                format!("floor_{}", i + 1),
+                *z,
+                rows.clone(),
+                confirmed.clone(),
+            )
+        })
         .collect::<Vec<_>>();
-    if let Some((z, row)) = roof {
+    if let Some((z, rows)) = roof {
         let matching = sequences
             .iter()
             .filter(|(_, zs)| zs.starts_with(&expected) && zs.get(expected.len()) == Some(&z))
@@ -447,18 +476,20 @@ fn infer_named_coincident_upper_datums(datum: &Value, table: &Value, owner: &Val
             })
             .count();
         if matching.len() >= 2 && competing == 0 {
-            proposed.push(("roof".into(), z, row, matching));
+            proposed.push(("roof".into(), z, rows, matching));
         }
     }
-    proposed.into_iter().filter_map(|(key,z,row,source_cols)| {
+    proposed.into_iter().filter_map(|(key,z,rows,source_cols)| {
+        let lower_key = format!("interval_{key}_lower");
+        let row = rows.iter().find(|r|r["level_key"]==key || r["level_key"]==lower_key).copied().or_else(||rows.first().copied())?;
         let previous = datum["paired_architectural_structural_datums"].as_array()?.iter().find(|r| r["level_key"] == key)?;
         if previous["state"] != "architectural_finished_level_unresolved" { return None; }
         // Never replace independently named but conflicting architectural evidence.
         if cols.iter().any(|c| c["marks"].as_array().into_iter().flatten().any(|m| m["level_key"] == key && m["architectural_elevation_mm"].as_i64() != Some(z))) { return None; }
         let marker_rows = source_cols.iter().flat_map(|c| c["marks"].as_array().into_iter().flatten().filter(|m| m["architectural_elevation_mm"].as_i64() == Some(z))).cloned().collect::<Vec<_>>();
         let assumption = SourceAssumption::new(SourceResolutionMode::AutonomousComplete, SourceAssumptionBasis::SourceSupportedInference,
-            vec![json!(anchor),json!(marker_rows),json!(row)], "Named structural floor sequence corroborated at the same ordinal by repeated owner-anchored architectural elevations; first-floor offset is local, not a global shift; nominal and not surveyed.".into());
-        Some(json!({"level_key":key,"state":"nominal_source_datum_pair","architectural_elevation_mm":z,"structural_datum_mm":z,"architectural_minus_structure_mm":0,"basis":"named_structural_sequence_and_repeated_owner_anchored_coincident_upper_elevations","actual_structural_level_key":row["level_key"],"actual_architectural_marker_rows":marker_rows,"actual_structural_datum_evidence":[row],"independent_marker_columns":source_cols.len(),"measurement_verified":false,"source_assumption":assumption}))
+            vec![json!(anchor),json!(marker_rows),json!(rows)], "Named structural floor sequence corroborated at the same ordinal by repeated owner-anchored architectural elevations; first-floor offset is local, not a global shift; nominal and not surveyed.".into());
+        Some(json!({"level_key":key,"state":"nominal_source_datum_pair","architectural_elevation_mm":z,"structural_datum_mm":z,"architectural_minus_structure_mm":0,"basis":"named_structural_sequence_and_repeated_owner_anchored_coincident_upper_elevations","actual_structural_level_key":row["level_key"],"actual_architectural_marker_rows":marker_rows,"actual_structural_datum_evidence":rows,"independent_marker_columns":source_cols.len(),"measurement_verified":false,"source_assumption":assumption}))
     }).collect()
 }
 // In unattended nominal design only, a repeated actual ordered elevation
@@ -1351,6 +1382,23 @@ mod coincident_named_upper_datum_tests {
         assert!(got.iter().all(
             |r| r["source_assumption"]["assumed"] == true && r["measurement_verified"] == false
         ));
+        // Actual ordered tables publish endpoint keys and the original
+        // floor labels; adjacent upper/lower witnesses share a datum.
+        let endpoint = |key: &str, raw: &str, z: f64| json!({"level_key":key,"state":"consistent_source_table_elevation","table_role":"structural_elevation","nominal_elevation_m":z,"actual_source_rows":[{"raw_level_label":raw,"elevation_m":z}]});
+        let endpoint_table = json!({"consensus_level_rows":[endpoint("interval_floor_1_lower","1",-0.2),endpoint("interval_floor_1_upper","2",2.8),endpoint("interval_floor_2_lower","2",2.8),endpoint("interval_floor_2_upper","3",6.1),endpoint("interval_floor_3_lower","3",6.1),endpoint("interval_floor_3_upper","roof",9.4),endpoint("interval_roof_lower","roof",9.4),endpoint("interval_roof_upper","stair roof",11.3)]});
+        let endpoint_pairs = infer_named_coincident_upper_datums(&datum, &endpoint_table, &owner);
+        assert_eq!(endpoint_pairs.len(), 3);
+        assert_eq!(
+            endpoint_pairs[0]["actual_structural_level_key"],
+            "interval_floor_2_lower"
+        );
+        assert_eq!(
+            endpoint_pairs[0]["actual_structural_datum_evidence"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert!(infer_named_coincident_upper_datums(&datum, &table, &Value::Null).is_empty());
         datum["actual_coherent_architectural_marker_columns"]
             .as_array_mut()
