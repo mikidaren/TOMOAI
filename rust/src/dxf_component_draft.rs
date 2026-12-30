@@ -1104,6 +1104,27 @@ fn prepare_source_wall_base_transitions(
 }
 
 pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
+    run_draft_request_impl(raw, false).map(|(value, _)| value)
+}
+pub(crate) fn run_draft_request_published(raw: &[u8]) -> Result<(Value, String)> {
+    run_draft_request_impl(raw, true).map(|(value, pin)| (value, pin.expect("published draft pin")))
+}
+fn publish_draft(
+    path: &Path,
+    result: Value,
+    pin_requested: bool,
+) -> Result<(Value, Option<String>)> {
+    let bytes = serde_json::to_vec(&result).map_err(|_| bad("source draft receipt encoding"))?;
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, &bytes))
+        .map_err(|_| bad("new source draft receipt publication"))?;
+    let pin = pin_requested.then(|| crate::agent_loop::hash(&bytes));
+    Ok((result, pin))
+}
+fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Option<String>)> {
     let v = crate::request::strict_json_bounded(raw, 1024 * 1024)
         .map_err(|_| bad("DXF draft request JSON"))?;
     let req: Request = serde_json::from_value(v).map_err(|_| bad("DXF draft request fields"))?;
@@ -1167,15 +1188,10 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 return Err(bad("source plate ownership requires native host"));
             }
         }
-        if crate::reference_runner::digest_file(&selected.registration, 128 * 1024 * 1024)?
-            != selected.registration_sha256
-        {
-            return Err(bad("actual sheet registration receipt pin differs"));
-        }
-        let registration: Value = serde_json::from_slice(
-            &fs::read(&selected.registration).map_err(|_| bad("actual registration read"))?,
-        )
-        .map_err(|_| bad("actual registration JSON"))?;
+        let registration = crate::dxf_sheet_registration::read_case_metadata(
+            &selected.registration,
+            &selected.registration_sha256,
+        )?;
         if registration["schema"] != "tomoai.dxf-sheet-registration/1" {
             return Err(bad("actual sheet registration schema"));
         }
@@ -1224,15 +1240,9 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         let level_table = selected
             .level_table_receipt
             .as_ref()
-            .map(|pin| -> Result<Value> {
-                if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256
-                {
-                    return Err(bad("actual source level table pin differs"));
-                }
-                let table: Value = serde_json::from_slice(
-                    &fs::read(&pin.path).map_err(|_| bad("source level table read"))?,
-                )
-                .map_err(|_| bad("source level table JSON"))?;
+            .map(|pin| {
+                let table =
+                    crate::dxf_sheet_registration::read_case_metadata(&pin.path, &pin.sha256)?;
                 if table["schema"] != "tomoai.dxf-source-level-tables/1"
                     || !selected.inventories.iter().any(|i| {
                         table["source_id"] == i.source_id
@@ -1253,15 +1263,8 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
         let architectural_datums = selected
             .architectural_datum_receipt
             .as_ref()
-            .map(|pin| -> Result<Value> {
-                if crate::reference_runner::digest_file(&pin.path, 128 * 1024 * 1024)? != pin.sha256
-                {
-                    return Err(bad("actual architectural datum receipt pin differs"));
-                }
-                let d: Value = serde_json::from_slice(
-                    &fs::read(&pin.path).map_err(|_| bad("architectural datum receipt read"))?,
-                )
-                .map_err(|_| bad("architectural datum receipt JSON"))?;
+            .map(|pin| {
+                let d = crate::dxf_sheet_registration::read_case_metadata(&pin.path, &pin.sha256)?;
                 if d["schema"] != "tomoai.local-source-vertical-datum-reconciliation/1"
                     || d["actual_structural_table_sha256"]
                         != selected
@@ -2540,8 +2543,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 result["state"] = json!("native_build_not_started");
                 result["fault"] =
                     serde_json::to_value(e).map_err(|_| bad("layout fault encoding"))?;
-                save(&req.out.join("component-draft.json"), &result)?;
-                return Ok(result);
+                return publish_draft(&req.out.join("component-draft.json"), result, pin_requested);
             }
         };
         let binding = json!({"kind":"host_source_bound_dxf_nominal_component_draft","source_evidence":{"inventory_receipts":inventories,"source_collection_sha256":collection_pin,"components":semantic,"registration_nominal":true}});
@@ -2639,8 +2641,7 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
             );
         }
     }
-    save(&req.out.join("component-draft.json"), &result)?;
-    Ok(result)
+    publish_draft(&req.out.join("component-draft.json"), result, pin_requested)
 }
 /// Reuse the same source-native beam pair and localized section binding used by
 /// ordinary floor drafting; this only yields nominal plan/material candidates.

@@ -133,6 +133,7 @@ struct VerifiedInventoryIdentity {
 struct CaseInventories {
     parsed: Vec<CachedInventory>,
     verified: Vec<VerifiedInventoryIdentity>,
+    metadata: Vec<(PathBuf, String, FileStamp, Arc<Value>, usize)>,
 }
 thread_local! {
     static CASE_INVENTORIES: RefCell<Option<CaseInventories>> = const { RefCell::new(None) };
@@ -149,6 +150,74 @@ pub(crate) fn begin_case_inventory_scope() -> CaseInventoryScope {
     CaseInventoryScope(
         CASE_INVENTORIES.with(|cache| cache.replace(Some(CaseInventories::default()))),
     )
+}
+// Registration and level receipts are immutable within one case. Read and
+// hash the same bytes once, and share the parsed DTO across independent floor
+// drafts. Outside the case or after a file stamp changes, verify normally.
+pub(crate) fn read_case_metadata(path: &Path, expected: &str) -> Result<Arc<Value>> {
+    const FILE_CAP: u64 = 128 * 1024 * 1024;
+    const HEAP_CAP: usize = 32 * 1024 * 1024;
+    let before = FileStamp::read(path).ok_or_else(|| bad("case source metadata unavailable"))?;
+    if let Some(value) = CASE_INVENTORIES.with(|cache| {
+        let cache = cache.borrow();
+        cache
+            .as_ref()?
+            .metadata
+            .iter()
+            .find(|(p, sha, stamp, _, _)| p == path && sha == expected && stamp == &before)
+            .map(|(_, _, _, v, _)| Arc::clone(v))
+    }) {
+        return Ok(value);
+    }
+    let file = fs::File::open(path).map_err(|_| bad("case source metadata read"))?;
+    if !file
+        .metadata()
+        .map_err(|_| bad("case source metadata stat"))?
+        .is_file()
+    {
+        return Err(bad("case source metadata must be a regular file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(FILE_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| bad("case source metadata read"))?;
+    if bytes.is_empty()
+        || bytes.len() as u64 > FILE_CAP
+        || crate::agent_loop::hash(&bytes) != expected
+        || FileStamp::read(path).as_ref() != Some(&before)
+    {
+        return Err(bad("case source metadata pin differs"));
+    }
+    let value: Arc<Value> =
+        Arc::new(serde_json::from_slice(&bytes).map_err(|_| bad("case source metadata JSON"))?);
+    let heap = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&value));
+    if heap <= HEAP_CAP {
+        CASE_INVENTORIES.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some(case) = cache.as_mut() {
+                case.metadata.retain(|(p, _, _, _, _)| p != path);
+                while case.metadata.len() >= 4
+                    || case
+                        .metadata
+                        .iter()
+                        .map(|(_, _, _, _, n)| *n)
+                        .sum::<usize>()
+                        + heap
+                        > HEAP_CAP
+                {
+                    case.metadata.remove(0);
+                }
+                case.metadata.push((
+                    path.to_owned(),
+                    expected.to_owned(),
+                    before,
+                    Arc::clone(&value),
+                    heap,
+                ));
+            }
+        });
+    }
+    Ok(value)
 }
 fn cached_inventory(key: &InventoryCacheKey) -> Option<Arc<Value>> {
     CASE_INVENTORIES.with(|cache| {
@@ -1276,5 +1345,81 @@ mod retained_inventory_snapshot_tests {
             crate::reference_runner::digest_file(&pin.inventory, INVENTORY_FILE_CAP).unwrap(),
             pin.inventory_sha256
         );
+    }
+}
+
+#[cfg(test)]
+mod case_metadata_reuse_tests {
+    use super::*;
+    #[test]
+    fn exact_case_metadata_is_reused_but_changed_bytes_are_not() {
+        let dir = std::env::temp_dir().join(format!(
+            "tomoai-case-meta-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("receipt.json");
+        let bytes = br#"{"schema":"source","level":1}"#;
+        let pin = crate::agent_loop::hash(bytes);
+        fs::write(&path, bytes).unwrap();
+        let before = read_case_metadata(&path, &pin).unwrap();
+        {
+            let _case = begin_case_inventory_scope();
+            let first = read_case_metadata(&path, &pin).unwrap();
+            let hit = read_case_metadata(&path, &pin).unwrap();
+            assert!(Arc::ptr_eq(&first, &hit));
+            assert!(!Arc::ptr_eq(&before, &first));
+            assert_eq!(*first, *before);
+            fs::write(&path, br#"{"schema":"source","level":100}"#).unwrap();
+            assert!(read_case_metadata(&path, &pin).is_err());
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "actual retained source request metadata pins, no native geometry"]
+    fn actual_retained_case_metadata_reuse() {
+        let request: Value = serde_json::from_slice(
+            &fs::read(std::env::var_os("TOMOAI_ACTUAL_OPENING_REQUEST").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let sc = &request["scoped_registration"];
+        let _case = begin_case_inventory_scope();
+        for (path, pin) in [
+            (&sc["registration"], &sc["registration_sha256"]),
+            (
+                &sc["level_table_receipt"]["path"],
+                &sc["level_table_receipt"]["sha256"],
+            ),
+            (
+                &sc["architectural_datum_receipt"]["path"],
+                &sc["architectural_datum_receipt"]["sha256"],
+            ),
+        ] {
+            let path = Path::new(path.as_str().unwrap());
+            let pin = pin.as_str().unwrap();
+            let start = std::time::Instant::now();
+            let first = read_case_metadata(path, pin).unwrap();
+            let first_elapsed = start.elapsed();
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                let hit = read_case_metadata(path, pin).unwrap();
+                assert!(Arc::ptr_eq(&first, &hit));
+            }
+            eprintln!(
+                "actual metadata bytes={} first {:?}, ten exact reuse hits {:?}",
+                fs::metadata(path).unwrap().len(),
+                first_elapsed,
+                start.elapsed()
+            );
+            assert_eq!(
+                crate::reference_runner::digest_file(path, u64::MAX).unwrap(),
+                pin
+            );
+        }
     }
 }
