@@ -90,12 +90,26 @@ impl InventoryCacheKey {
         ])
     }
 }
+// Only the unplaced 2D source extraction is reusable. Candidate selection
+// and all per-level IDs, datums, joins, support trimming and native geometry
+// still run afresh in the caller.
+const CASE_SCOPE_CANDIDATE_HEAP_BUDGET: usize = 32 * 1024 * 1024;
+#[derive(Clone, PartialEq)]
+struct ScopeGeometryKey {
+    scope_id: String,
+    bounds: [u64; 4],
+    tolerance: u64,
+    transform: Value,
+    allowed_classes: Vec<String>,
+}
+type ScopeGeometry = (ScopeGeometryKey, Arc<Value>, usize);
 struct CachedInventory {
     key: InventoryCacheKey,
     index: PathBuf,
     stamps: [FileStamp; 4],
     value: Arc<Value>,
     estimated_heap: usize,
+    scoped_geometry: Vec<ScopeGeometry>,
 }
 thread_local! {
     static CASE_INVENTORIES: RefCell<Option<Vec<CachedInventory>>> = const { RefCell::new(None) };
@@ -143,6 +157,71 @@ fn retain_inventory(entry: CachedInventory) {
         }
         entries.push(entry);
     });
+}
+pub(crate) fn scoped_component_candidates_cached(
+    inventory: &Arc<Value>,
+    scope_id: &str,
+    bounds: [f64; 4],
+    tolerance: f64,
+    transform: &Value,
+    allowed_classes: &[String],
+) -> Result<Value> {
+    let key = ScopeGeometryKey {
+        scope_id: scope_id.to_owned(),
+        bounds: bounds.map(f64::to_bits),
+        tolerance: tolerance.to_bits(),
+        transform: transform.clone(),
+        allowed_classes: allowed_classes.to_vec(),
+    };
+    let cached = CASE_INVENTORIES.with(|cache| {
+        let cache = cache.borrow();
+        let entry = cache
+            .as_ref()?
+            .iter()
+            .find(|e| Arc::ptr_eq(inventory, &e.value))?;
+        entry
+            .scoped_geometry
+            .iter()
+            .find(|(k, _, _)| k == &key)
+            .map(|(_, v, _)| Arc::clone(v))
+    });
+    if let Some(v) = cached {
+        // The bounded candidate DTO is mutable per floor; never clone the
+        // much larger underlying immutable source inventory.
+        return Ok(v.as_ref().clone());
+    }
+    let v =
+        crate::dxf_semantic_inventory::scoped_component_candidates(inventory, bounds, tolerance)?;
+    let estimated = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&v));
+    if estimated <= CASE_SCOPE_CANDIDATE_HEAP_BUDGET {
+        CASE_INVENTORIES.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let Some(entries) = cache.as_mut() else {
+                return;
+            };
+            let Some(entry) = entries
+                .iter_mut()
+                .find(|e| Arc::ptr_eq(inventory, &e.value))
+            else {
+                return;
+            };
+            while entry.scoped_geometry.len() >= 4
+                || entry
+                    .scoped_geometry
+                    .iter()
+                    .map(|(_, _, n)| *n)
+                    .sum::<usize>()
+                    + estimated
+                    > CASE_SCOPE_CANDIDATE_HEAP_BUDGET
+            {
+                entry.scoped_geometry.remove(0);
+            }
+            entry
+                .scoped_geometry
+                .push((key, Arc::new(v.clone()), estimated));
+        });
+    }
+    Ok(v)
 }
 pub(crate) fn load_inventory(
     p: &InventoryPin,
@@ -232,6 +311,7 @@ pub(crate) fn load_inventory(
                     stamps,
                     value: Arc::clone(&v),
                     estimated_heap,
+                    scoped_geometry: Vec::new(),
                 });
             }
         }

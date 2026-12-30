@@ -1212,11 +1212,15 @@ pub fn run_draft_request(raw: &[u8]) -> Result<Value> {
                 }
                 let bounds: [f64; 4] = serde_json::from_value(scope["grid_bounds_xy_m"].clone())
                     .map_err(|_| bad("actual source grid bounds"))?;
-                let mut candidates = crate::dxf_semantic_inventory::scoped_component_candidates(
-                    &inventory,
-                    bounds,
-                    req.nominal_quantization_max_residual_mm * 0.001,
-                )?;
+                let mut candidates =
+                    crate::dxf_sheet_registration::scoped_component_candidates_cached(
+                        &inventory,
+                        &sel.sheet_grid_candidate_id,
+                        bounds,
+                        req.nominal_quantization_max_residual_mm * 0.001,
+                        mapping,
+                        &sel.allowed_classes,
+                    )?;
                 if sel.allowed_classes.iter().any(|c| c == "foundation") {
                     for r in candidates["connected_line_candidates"]
                         .as_array_mut()
