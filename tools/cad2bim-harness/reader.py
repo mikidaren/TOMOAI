@@ -156,7 +156,7 @@ def _classify(model, products, issue):
     return classes, containers
 
 
-def _read(model, meshes, issue):
+def _read(model, meshes, issue, observe=None):
     schema = model.header.file_schema.schema_identifiers
     if len(schema) != 1 or schema[0].upper() not in ("IFC2X3", "IFC4"):
         issue("schema", 0, f"Unsupported FILE_SCHEMA: {schema}")
@@ -218,11 +218,13 @@ def _read(model, meshes, issue):
                 break
         else:
             meshes[key].extend(parts)
+            if observe is not None:
+                observe(p, key, parts)
     if not any(meshes.values()):
         issue("empty_model", 0, "No usable classified bodies")
 
 
-def read_model(path):
+def read_model(path, observe=None):
     """Return class meshes and element diagnostics. File-level issues use id 0."""
     meshes = {key: [] for key in CLASSES}
     issues = []
@@ -234,7 +236,7 @@ def read_model(path):
 
     try:
         model = ifcopenshell.open(path, format=".ifc")
-        _read(model, meshes, issue)
+        _read(model, meshes, issue, observe)
     except ifcopenshell.SchemaError as exc:
         issue("schema", 0, str(exc))
     except (

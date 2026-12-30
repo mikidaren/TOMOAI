@@ -6,7 +6,7 @@ On resume fetch origin main, read this file on origin/main, inspect active workt
 - [x] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
 - [x] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
 - [x] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
-- [ ] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
+- [x] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
 - [ ] E5 · Read-only evidence extractor and six construction knowledge contracts. Record precision, recall, elapsed time, sidecar hashes, micrometre ranges and contacts.
 - [ ] E6 · BASELINE.md with ten-by-eight thresholds, memory and runtime budgets. Rehearse generation, disconnected execution, scoring and diagnostic report.
 
@@ -50,4 +50,8 @@ Base `5e81a52c07392181aea61b967d32296f72656cf0`. [PR 216](https://github.com/mik
 - Two additional open pavilion cases with explicit grid, plan titles and elevation schedules produced verified partial IFC4 files in 16.27 and 16.21 s, peak sampled RSS 69,414,912 bytes. Each had 24 columns only, 49.75 E1 against its answer. ZIP 25,162 bytes passed reread and both products resumed with the same archive SHA. Two real 2 s timeouts stopped at 2.015 and 2.032 s. A simulated first-case timeout allowed the next case and successful resume.
 - Repeat generation changed IFC bytes in both cases (including GlobalIds). Cross-run E1 100.00 each. The strict repeat gate refused the ZIP. A wall-bearing probe passed E1 but failed native verification with body_geometry_unverified. No override.
 
-Next entry is E4. Use injected failures to validate attribution independently of reconstruction. Keep missing E2 predictions explicit in E6.
+## E4 evidence
+
+Base `244ddf23c23c3befba7789f89aaa4a8432fd4179`. [PR 217](https://github.com/mikidaren/TOMOAI/pull/217). Local handoff and Ruff passed. 61 tests passed on Windows, one Linux-only skip. [Commands and limitations](DIAGNOSTICS.md). Combined fault injection at 25 mm pitch scored 19.98 vs 100.00 before. Recovered (+350, -225) mm, L1 zero and L2 +80 mm with 51 pairs each, one L1 column classified as wall, one missing L2 window and one extra L1 rail. All eight regressions flagged. Chrome rendered the 19,144-byte two-storey offline report. Separate 10,000 vs 9,500 noisy component alignment recovered the planted reflection, quarter turn, translation and all 9,000 matches in 1.61 s. Discrete orientation and component matching are approximate diagnostics.
+
+Next entry is E5. Use kernel dxf-building-evidence with the E2 CLI and read-only family manifests. Keep missing E2 predictions explicit in E6.
