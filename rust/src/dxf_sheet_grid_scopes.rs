@@ -1322,7 +1322,7 @@ fn relative_native_scopes(
         }
     }
     let mut bound = BTreeMap::<usize, Value>::new();
-    for row in records {
+    for row in records.iter_mut() {
         let r = &row["source_record_reference"];
         let Some(ord) = r["record"].as_u64() else {
             continue;
