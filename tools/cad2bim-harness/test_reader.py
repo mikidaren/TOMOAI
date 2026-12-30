@@ -124,6 +124,45 @@ class ReaderTest(unittest.TestCase):
         self.assertFalse(meshes["Door"])
         self.assertEqual(errors[0]["code"], "open_body")
 
+    def test_reference_mode_downgrades_semantic_faults(self):
+        model = build_model("orphan")
+        member = model.by_type("IfcMember")[0]
+        model.create_entity("IfcPlate", GlobalId=ifcopenshell.guid.new(), Representation=member.Representation)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            model.write(str(path))
+            _, strict_issues = read_model(path)
+            meshes, tolerant_issues = read_model(path, mode="reference")
+        self.assertEqual([i["severity"] for i in strict_issues], ["error", "error"])
+        self.assertTrue(meshes["Beam"])
+        self.assertEqual([i["severity"] for i in tolerant_issues], ["warning", "warning"])
+        self.assertEqual([i["code"] for i in tolerant_issues], ["orphan_part", "orphan_part"])
+
+        landing = build_model("landing")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            landing.write(str(path))
+            meshes, issues = read_model(path, mode="reference")
+        self.assertEqual(len(meshes["Stair"]), 2)
+        self.assertEqual(issues[0]["code"], "missing_landing")
+        self.assertEqual(issues[0]["severity"], "warning")
+
+    def test_reference_mode_skips_bad_mesh_and_reports_type_count(self):
+        model = build_model("open")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reference.ifc"
+            model.write(str(path))
+            strict_meshes, strict_issues = read_model(path)
+            tolerant_meshes, tolerant_issues = read_model(path, mode="reference")
+        self.assertFalse(strict_meshes["Door"])
+        self.assertEqual(strict_issues[0]["severity"], "error")
+        self.assertFalse(tolerant_meshes["Door"])
+        self.assertTrue(all(i["severity"] == "warning" for i in tolerant_issues))
+        skipped = [i for i in tolerant_issues if i["code"] == "skipped_reference_entities"]
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("IfcDoor", skipped[0]["message"])
+        self.assertIn("1", skipped[0]["message"])
+
     def test_parse_failure(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bad.ifc"
