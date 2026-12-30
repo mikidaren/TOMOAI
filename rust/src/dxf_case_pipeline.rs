@@ -113,9 +113,15 @@ pub(crate) fn choose_reference_scope_mode<'a>(
         scopes
             .iter()
             .filter(|s| {
-                s["actual_axis_references"]
+                (s["actual_axis_references"]
                     .as_array()
                     .is_some_and(|r| r.len() >= 4)
+                    || s["dimension_station_evidence"]["chart_stations"]
+                        .as_array()
+                        .is_some_and(|v| {
+                            v.len() == 2
+                                && v.iter().all(|s| s.as_array().is_some_and(|r| r.len() >= 2))
+                        }))
                     && s["title_candidates"]
                         .as_array()
                         .into_iter()
@@ -151,6 +157,7 @@ pub(crate) fn choose_reference_scope_mode<'a>(
             "autonomous_same_actual_title_same_nominal_frame_inference",
         )
     } else if local_candidates.len() == 1
+        && !local_candidates[0]["dimension_station_evidence"].is_object()
         && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"].is_object()
         && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"]
             ["title_candidates"]

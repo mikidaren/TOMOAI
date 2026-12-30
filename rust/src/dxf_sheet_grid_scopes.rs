@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+#[path = "dxf_dimension_station_scopes.rs"]
+mod dimension_scopes;
 #[path = "dxf_disconnected_axis_frames.rs"]
 mod disconnected;
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1219,7 +1221,13 @@ pub(super) fn find_scopes_with_native(
         }
     }
     if let Some(report) = native_report {
-        let relative = relative_native_scopes(report, records, curves, label_evidence, hints);
+        let mut relative = relative_native_scopes(report, records, curves, label_evidence, hints);
+        relative.extend(dimension_scopes::dimension_scopes(
+            report,
+            records,
+            label_evidence,
+            hints,
+        ));
         result["native_relative_chain_scope_count"] = json!(relative.len());
         result["sheet_grid_candidates"]
             .as_array_mut()
@@ -1787,13 +1795,19 @@ mod pregrid_actual_tests {
                 inventory["sheet_grid_scopes"]["source_anchor_hints"].clone(),
             )
             .ok();
-            let scopes = relative_native_scopes(
+            let mut scopes = relative_native_scopes(
                 report.get("report").unwrap_or(&report),
                 &mut records,
                 &curves,
                 &inventory["native_label_evidence"],
                 hints.as_ref(),
             );
+            scopes.extend(dimension_scopes::dimension_scopes(
+                report.get("report").unwrap_or(&report),
+                &records,
+                &inventory["native_label_evidence"],
+                hints.as_ref(),
+            ));
             let adaptive = scopes
                 .iter()
                 .filter(|s| s["source_grid_basis"] == "native_title_local_station_hypothesis")
@@ -1815,6 +1829,10 @@ mod pregrid_actual_tests {
             chart_sets.push(crate::dxf_sheet_registration::retained_scope_station_sets(
                 &station_scopes,
                 &records,
+                &inventory["native_label_evidence"],
+                inventory["units"]["metres_per_source_unit"]
+                    .as_f64()
+                    .unwrap_or(0.),
             ));
         }
         let case_input: Value = serde_json::from_reader(std::io::BufReader::new(

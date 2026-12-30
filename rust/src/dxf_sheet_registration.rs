@@ -670,6 +670,109 @@ fn scope_offsets(scope: &Value, records: &BTreeMap<u64, &Value>) -> Result<[Vec<
     }
     Ok(offsets)
 }
+/// Dimension endpoints are actual native label locators, not synthetic axis
+/// curves. Re-bind to original retained DIMENSION world extension points.
+fn dimension_offsets(scope: &Value, labels: &Value, scale: f64) -> Result<[Vec<Offset>; 2]> {
+    let frame = scope_frame(scope)?;
+    let evidence = &scope["dimension_station_evidence"];
+    if !(scale > 0. && scale.is_finite())
+        || evidence["metres_per_source_unit"].as_f64() != Some(scale)
+    {
+        return Err(bad("actual dimension scale differs"));
+    }
+    let key = |r: &Value| json!([r["source"], r["occurrence_path"], r["kind"]]).to_string();
+    let actual = labels["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|l| (key(&l["native_row"]), l))
+        .collect::<BTreeMap<_, _>>();
+    let tol = evidence["source_tolerance_m"]
+        .as_f64()
+        .filter(|x| x.is_finite() && *x > 0.)
+        .ok_or_else(|| bad("dimension tolerance"))?;
+    let mut out = [Vec::new(), Vec::new()];
+    for axis in 0..2 {
+        for station in evidence["chart_stations"][axis]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let refs = station["actual_dimension_endpoint_witnesses"]
+                .as_array()
+                .ok_or_else(|| bad("dimension station source refs"))?;
+            let mut values = Vec::new();
+            for w in refs {
+                let d = &w["dimension"];
+                let l = actual
+                    .get(&key(d))
+                    .ok_or_else(|| bad("dimension source locator missing"))?;
+                if d["kind"] != "DIMENSION"
+                    || d["native_label_receipt_sha256"] != l["native_label_receipt_sha256"]
+                {
+                    return Err(bad("dimension receipt differs"));
+                }
+                let raw = &l["native_row"]["dimension_evidence"];
+                let e = w["extension_endpoint"]
+                    .as_u64()
+                    .filter(|i| *i < 2)
+                    .ok_or_else(|| bad("actual dimension endpoint index"))?
+                    as usize;
+                let p = serde_json::from_value::<[f64; 3]>(
+                    raw[if e == 0 {
+                        "world_extension_point_13"
+                    } else {
+                        "world_extension_point_14"
+                    }]
+                    .clone(),
+                )
+                .map_err(|_| bad("actual dimension endpoint"))?
+                .map(|x| x * scale);
+                let supplied = serde_json::from_value::<[f64; 3]>(w["actual_endpoint_m"].clone())
+                    .map_err(|_| bad("dimension endpoint witness"))?;
+                if p.iter().zip(supplied).any(|(a, b)| (a - b).abs() > 1e-6) {
+                    return Err(bad("dimension endpoint changed"));
+                }
+                let direction = serde_json::from_value::<[f64; 3]>(
+                    raw["world_dimension_line_direction"].clone(),
+                )
+                .map_err(|_| bad("dimension direction"))?;
+                let chart = chart_point(frame, direction);
+                if chart[axis].abs() < 1. - 1e-8 || chart[1 - axis].abs() > 1e-8 {
+                    return Err(bad("dimension station direction differs"));
+                }
+                values.push(chart_point(frame, p)[axis]);
+            }
+            let v = station["chart_offset_m"]
+                .as_f64()
+                .ok_or_else(|| bad("dimension station value"))?;
+            if values.is_empty() || values.iter().any(|a| (a - v).abs() > tol) {
+                return Err(bad("dimension station differs from actual endpoints"));
+            }
+            out[axis].push(Offset{value:v,reference:json!({"actual_dimension_endpoint_witnesses":refs,"inferred_station_offset_m":v})});
+        }
+        out[axis].sort_by(|a, b| a.value.total_cmp(&b.value));
+        out[axis].dedup_by(|a, b| (a.value - b.value).abs() < 1e-7);
+    }
+    Ok(out)
+}
+fn scope_inventory_offsets(
+    scope: &Value,
+    records: &BTreeMap<u64, &Value>,
+    inventory: &Value,
+) -> Result<[Vec<Offset>; 2]> {
+    if scope["dimension_station_evidence"].is_object() {
+        dimension_offsets(
+            scope,
+            &inventory["native_label_evidence"],
+            inventory["units"]["metres_per_source_unit"]
+                .as_f64()
+                .unwrap_or(0.),
+        )
+    } else {
+        scope_offsets(scope, records)
+    }
+}
 fn records(v: &Value) -> Result<BTreeMap<u64, &Value>> {
     v["semantic_records"]
         .as_array()
@@ -1436,7 +1539,11 @@ fn relative_registration(
     reference_scope: &Value,
     rankings: Option<Value>,
 ) -> Result<Value> {
-    let reference = scope_offsets(reference_scope, &records(reference_inventory)?)?;
+    let reference = scope_inventory_offsets(
+        reference_scope,
+        &records(reference_inventory)?,
+        reference_inventory,
+    )?;
     let tol = req.axis_match_tolerance_mm * 0.001;
     let local = if req.allow_local_nominal_reference {
         local_reference_mapping(
@@ -1461,7 +1568,7 @@ fn relative_registration(
             .into_iter()
             .flatten()
         {
-            let offsets = scope_offsets(scope, &rows)?;
+            let offsets = scope_inventory_offsets(scope, &rows, inventory)?;
             let mut c = compare_relative_chains(&reference, &offsets, tol);
             if let Some(local) = &local {
                 if source.source_id == reference_pin.source_id
@@ -1550,11 +1657,26 @@ fn relative_reference_rank(
                         .is_some_and(|gap| gap <= diag)
                 })
         });
-    let admissible = owner_title && local.is_some() && proper && !ambiguous_title && near_title;
+    let dimension_local = s["dimension_station_evidence"].is_object()
+        && s["dimension_station_evidence"]["same_source_region_title_equivalence"] == true
+        && s["dimension_station_evidence"]["geometry_support"]["wall"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+        && s["dimension_station_evidence"]["geometry_support"]["column"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+        && best > 0;
+    let admissible = owner_title
+        && local.is_some()
+        && (proper || dimension_local)
+        && !ambiguous_title
+        && near_title;
     (
         best,
         admissible,
-        json!({"sheet_grid_candidate_id":s["sheet_grid_candidate_id"],"best_distinct_axis_match_count":best,"owner_title_candidate":owner_title,"local_source_frame_supported":local.is_some(),"competing_title_anchors":ambiguous_title,"actual_title_near_region":near_title,"unique_proper_relative_alignment":proper,"nominal_candidate_admissible":admissible,"best_independent_source_matches":matches}),
+        json!({"sheet_grid_candidate_id":s["sheet_grid_candidate_id"],"best_distinct_axis_match_count":best,"owner_title_candidate":owner_title,"local_source_frame_supported":local.is_some(),"competing_title_anchors":ambiguous_title,"actual_title_near_region":near_title,"unique_proper_relative_alignment":proper,"dimension_source_local_only":dimension_local&&!proper,"nominal_candidate_admissible":admissible,"best_independent_source_matches":matches}),
     )
 }
 fn rank_relative_references(
@@ -1578,7 +1700,7 @@ fn rank_relative_references(
             .into_iter()
             .flatten()
         {
-            let offsets = scope_offsets(s, &records)?;
+            let offsets = scope_inventory_offsets(s, &records, &inv)?;
             if offsets.iter().all(|r| r.len() >= 2) {
                 targets.push((
                     pin.source_id.clone(),
@@ -1597,7 +1719,7 @@ fn rank_relative_references(
         if !req.reference_hypotheses.iter().any(|x| x == id) {
             continue;
         }
-        let offsets = scope_offsets(s, &reference_records)?;
+        let offsets = scope_inventory_offsets(s, &reference_records, inventory)?;
         if offsets.iter().any(|r| r.len() < 2) {
             continue;
         }
@@ -1635,6 +1757,8 @@ fn rank_relative_references(
 pub(crate) fn retained_scope_station_sets(
     scopes: &[Value],
     rows: &[Value],
+    labels: &Value,
+    scale: f64,
 ) -> Vec<(Value, [Vec<Offset>; 2])> {
     let records = rows
         .iter()
@@ -1643,7 +1767,12 @@ pub(crate) fn retained_scope_station_sets(
     scopes
         .iter()
         .filter_map(|s| {
-            let offsets = scope_offsets(s, &records).expect("actual retained scope source refs");
+            let offsets = if s["dimension_station_evidence"].is_object() {
+                dimension_offsets(s, labels, scale)
+            } else {
+                scope_offsets(s, &records)
+            }
+            .expect("actual retained scope source refs");
             offsets
                 .iter()
                 .all(|v| v.len() >= 2)
@@ -1706,7 +1835,7 @@ pub(crate) fn actual_retained_owner_rank(
                 && r["best_distinct_axis_match_count"].as_u64() == best
         })
         .count();
-    json!({"reference_candidate_count":ranks.len(),"independent_target_count":targets.len(),"owner_compatible_candidate_count":compatible.as_array().map(Vec::len).unwrap_or(0),"unique_nominal_owner_supported":wins==1 && owner["sheet_anchor_hints"]["source_origin_xy_m"].is_null() && owner["named_axis_origin_candidates"].as_array().map_or(true,Vec::is_empty),"admissible_tied_best_count":wins,"candidate_rank_summary":ranks.iter().map(|r|json!({"best_distinct_axis_match_count":r["best_distinct_axis_match_count"],"owner_title_candidate":r["owner_title_candidate"],"local_source_frame_supported":r["local_source_frame_supported"],"competing_title_anchors":r["competing_title_anchors"],"actual_title_near_region":r["actual_title_near_region"],"unique_proper_relative_alignment":r["unique_proper_relative_alignment"],"nominal_candidate_admissible":r["nominal_candidate_admissible"]})).collect::<Vec<_>>()})
+    json!({"reference_candidate_count":ranks.len(),"independent_target_count":targets.len(),"owner_compatible_candidate_count":compatible.as_array().map(Vec::len).unwrap_or(0),"unique_nominal_owner_supported":wins==1 && owner["sheet_anchor_hints"]["source_origin_xy_m"].is_null() && owner["named_axis_origin_candidates"].as_array().map_or(true,Vec::is_empty),"admissible_tied_best_count":wins,"candidate_rank_summary":ranks.iter().map(|r|json!({"best_distinct_axis_match_count":r["best_distinct_axis_match_count"],"owner_title_candidate":r["owner_title_candidate"],"local_source_frame_supported":r["local_source_frame_supported"],"competing_title_anchors":r["competing_title_anchors"],"actual_title_near_region":r["actual_title_near_region"],"unique_proper_relative_alignment":r["unique_proper_relative_alignment"],"dimension_source_local_only":r["dimension_source_local_only"],"nominal_candidate_admissible":r["nominal_candidate_admissible"]})).collect::<Vec<_>>()})
 }
 pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
     let req: Request = serde_json::from_value(
@@ -1780,7 +1909,11 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
             .map_err(|_| bad("reference mapping offset"))?;
     let chart_m = reference_chart_matrix(m, scope_frame(reference_scope)?)?;
     let world = world_offsets(
-        &scope_offsets(reference_scope, &records(&reference_inventory)?)?,
+        &scope_inventory_offsets(
+            reference_scope,
+            &records(&reference_inventory)?,
+            &reference_inventory,
+        )?,
         chart_m,
         t,
     )?;
@@ -1809,7 +1942,7 @@ pub fn run_registration_request(raw: &[u8]) -> Result<Value> {
             .into_iter()
             .flatten()
         {
-            let raw = scope_offsets(scope, &rows)?;
+            let raw = scope_inventory_offsets(scope, &rows, inventory)?;
             let target_named = named_axes(scope, &label_locators, &rows, tol);
             let mut c = if scope["relative_axis_chain_evidence"].is_object() {
                 {
