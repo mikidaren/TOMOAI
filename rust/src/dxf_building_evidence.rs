@@ -5,18 +5,15 @@ use crate::{
     types::{ErrorCode, Fault, Result},
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     cell::RefCell,
     ffi::{OsStr, OsString},
     fs,
-    io::Read,
     path::Path,
     sync::Arc,
     time::Duration,
 };
 
-const REPORT_CAP: u64 = 512 * 1024 * 1024;
 const PAGE_SIZE: u64 = 256;
 
 fn bad(s: &str) -> Fault {
@@ -103,39 +100,16 @@ fn validate(
     }
     Ok(())
 }
-// Read and hash the same bounded bytes. Parsing File directly used serde_json's
-// byte-at-a-time IoRead path and also required a second uncorrelated file read.
+// Parse and pin the actual local native sidecar in one buffered pass.
+// Retention budgets below are optional cache sizes, not source admission.
 fn read_report(path: &Path, expected_sha: Option<&str>) -> Result<(String, Value, usize)> {
     if !path.is_absolute() {
         return Err(bad("native evidence path must be absolute"));
     }
-    let file = fs::File::open(path).map_err(|_| bad("native building evidence open"))?;
-    let meta = file
-        .metadata()
-        .map_err(|_| bad("native building evidence metadata"))?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > REPORT_CAP {
-        return Err(bad("native building evidence size/type"));
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(REPORT_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| bad("native building evidence read"))?;
-    if bytes.len() as u64 != meta.len() {
-        return Err(bad("native building evidence size changed"));
-    }
-    let sha: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if expected_sha.is_some_and(|expected| expected != sha) {
-        return Err(Fault::new(
-            ErrorCode::Stale,
-            "native building evidence digest differs",
-        ));
-    }
-    let envelope =
-        serde_json::from_slice(&bytes).map_err(|_| bad("native building evidence JSON"))?;
-    Ok((sha, envelope, bytes.len()))
+    let (envelope, sha, bytes) = crate::reference_runner::read_source_json(path, expected_sha)?;
+    let bytes =
+        usize::try_from(bytes).map_err(|_| bad("native source artifact size not representable"))?;
+    Ok((sha, envelope, bytes))
 }
 
 // A reconstruction owns its immutable, digest-verified snapshots. No reuse
