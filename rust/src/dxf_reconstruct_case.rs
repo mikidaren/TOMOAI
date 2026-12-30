@@ -113,6 +113,24 @@ impl Run {
         leaf: &str,
         f: impl FnOnce(&Path) -> Result<Value>,
     ) -> Result<Option<(Value, PathBuf)>> {
+        self.step_impl(id, leaf, |out| f(out).map(|value| (value, None)))
+    }
+    fn step_published(
+        &mut self,
+        id: &str,
+        leaf: &str,
+        f: impl FnOnce(&Path) -> Result<(Value, String)>,
+    ) -> Result<Option<(Value, PathBuf)>> {
+        self.step_impl(id, leaf, |out| {
+            f(out).map(|(value, pin)| (value, Some(pin)))
+        })
+    }
+    fn step_impl(
+        &mut self,
+        id: &str,
+        leaf: &str,
+        f: impl FnOnce(&Path) -> Result<(Value, Option<String>)>,
+    ) -> Result<Option<(Value, PathBuf)>> {
         if self.paused {
             return Ok(None);
         }
@@ -147,9 +165,15 @@ impl Run {
         }
         let outcome = f(&dir);
         match outcome {
-            Ok(_) if artifact.is_file() => {
-                let receipt = read(&artifact)?;
-                let row = json!({"stage":id,"state":"completed","receipt_path":artifact,"receipt_sha256":pin(&artifact)?,"receipt_state":receipt["state"],"native_geometry_written":receipt["native_geometry_written"],"unresolved_candidate_count":receipt["unresolved_component_candidates"].as_array().map(Vec::len)});
+            Ok((value, published_pin)) if artifact.is_file() => {
+                // These explicit in-process producers return the exact DTO and
+                // SHA of the bytes they just published. Other producers and
+                // resumed stages keep reading and verifying the actual file.
+                let (receipt, receipt_pin) = match published_pin {
+                    Some(pin) => (value, pin),
+                    None => (read(&artifact)?, pin(&artifact)?),
+                };
+                let row = json!({"stage":id,"state":"completed","receipt_path":artifact,"receipt_sha256":receipt_pin,"receipt_state":receipt["state"],"native_geometry_written":receipt["native_geometry_written"],"unresolved_candidate_count":receipt["unresolved_component_candidates"].as_array().map(Vec::len)});
                 record(&marker, &row)?;
                 self.collect_design_notices(id, &receipt);
                 self.rows.push(row);
@@ -158,7 +182,7 @@ impl Run {
                 }
                 Ok(Some((receipt, artifact)))
             }
-            Ok(v) => {
+            Ok((v, _)) => {
                 let row = json!({"stage":id,"state":"unresolved","detail":v});
                 record(&marker, &row)?;
                 self.rows.push(row);
@@ -174,10 +198,27 @@ impl Run {
     }
     fn draft(&mut self, id: &str, mut req: Value) -> Result<Option<(Value, PathBuf)>> {
         req["native_append_stage"] = json!(true);
-        self.step(id, "component-draft.json", |out| {
+        self.step_published(id, "component-draft.json", |out| {
             req["out"] = json!(out);
-            crate::dxf_component_draft::run_draft_request(&raw(&req)?)
+            crate::dxf_component_draft::run_draft_request_published(&raw(&req)?)
         })
+    }
+    fn stage_receipt_pin(&self, p: &Path) -> Result<String> {
+        if let Some(value) = self
+            .rows
+            .iter()
+            .rev()
+            .find(|r| {
+                r["state"] == "completed"
+                    && r["receipt_path"]
+                        .as_str()
+                        .is_some_and(|s| Path::new(s) == p)
+            })
+            .and_then(|r| r["receipt_sha256"].as_str())
+        {
+            return Ok(value.to_owned());
+        }
+        pin(p)
     }
     fn append(
         &mut self,
@@ -212,16 +253,16 @@ impl Run {
         let native = self.native.clone();
         let native_sha = self.native_sha.clone();
         let mut req = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,
-          "stages":[{"component_draft_path":draft.1,"component_draft_sha256":pin(&draft.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}]});
+          "stages":[{"component_draft_path":draft.1,"component_draft_sha256":self.stage_receipt_pin(&draft.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}]});
         if let Some((v, p)) = prior {
-            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?});
+            req["prior"] = json!({"receipt_path":p,"receipt_sha256":self.stage_receipt_pin(p)?});
             if v["native_checkpoint_schema"] == "tomo.session-history/7" {
                 req["checkpoint_schema"] = json!("compact");
             }
         }
-        if let Some(next) = self.step(id, "progressive-component-draft.json", |out| {
+        if let Some(next) = self.step_published(id, "progressive-component-draft.json", |out| {
             req["out"] = json!(out);
-            crate::dxf_progressive_append::run_append_request(&raw(&req)?)
+            crate::dxf_progressive_append::run_append_request_published(&raw(&req)?)
         })? {
             let path = path(&next.0["native_checkpoint_path"])?;
             if pin(&path)? != s(&next.0["native_checkpoint_sha256"])? {
@@ -245,18 +286,18 @@ impl Run {
             let cp=d.1.parent().ok_or_else(||bad("series draft owner"))?.join("native/document/master.checkpoint.json");
             let cp_pin=s(&d.0["native_checkpoint_sha256"])?;
             if d.0["native_geometry_written"]!=true || pin(&cp)?!=cp_pin{return Err(bad("series source checkpoint changed"));}
-            Ok(json!({"component_draft_path":d.1,"component_draft_sha256":pin(&d.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}))
+            Ok(json!({"component_draft_path":d.1,"component_draft_sha256":self.stage_receipt_pin(&d.1)?,"checkpoint_path":cp,"checkpoint_sha256":cp_pin}))
         }).collect::<Result<Vec<_>>>()?;
         let native = self.native.clone();
         let native_sha = self.native_sha.clone();
         let mut req = json!({"schema":"tomoai.dxf-progressive-component-draft-request/1","native":native,"native_sha256":native_sha,
             "checkpoint_schema":"compact","persist_append_series":true,"stages":stages});
         if let Some((_, p)) = prior {
-            req["prior"] = json!({"receipt_path":p,"receipt_sha256":pin(p)?});
+            req["prior"] = json!({"receipt_path":p,"receipt_sha256":self.stage_receipt_pin(p)?});
         }
-        if let Some(next) = self.step(id, "progressive-component-draft.json", |out| {
+        if let Some(next) = self.step_published(id, "progressive-component-draft.json", |out| {
             req["out"] = json!(out);
-            crate::dxf_progressive_append::run_append_request(&raw(&req)?)
+            crate::dxf_progressive_append::run_append_request_published(&raw(&req)?)
         })? {
             let path = path(&next.0["native_checkpoint_path"])?;
             if pin(&path)? != s(&next.0["native_checkpoint_sha256"])? {
@@ -1271,5 +1312,70 @@ mod source_family_case_tests {
         assert_eq!(resumed.reused, 2);
         assert_eq!(pin(&head.unwrap().1).unwrap(), exact);
         assert_eq!(pin(&prior).unwrap(), prior_sha);
+    }
+}
+
+#[cfg(test)]
+mod in_process_stage_receipt_tests {
+    use super::*;
+    #[test]
+    fn producer_receipt_pin_is_recorded_and_resume_rechecks_actual_bytes() {
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-stage-publish-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let make_run = || Run {
+            root: root.clone(),
+            rows: vec![],
+            design_confirmation_notices: vec![],
+            source_resolution_mode:
+                crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+            source_assumptions: vec![],
+            registration_selection: None,
+            reused: 0,
+            stop_after: None,
+            paused: false,
+            native: PathBuf::new(),
+            native_sha: String::new(),
+        };
+        let mut run = make_run();
+        let value = json!({"state":"source_bound_candidate","native_geometry_written":false});
+        let exact = crate::agent_loop::hash(&raw(&value).unwrap());
+        let (actual, path) = run
+            .step_published("draft", "result.json", |dir| {
+                fs::create_dir(dir).unwrap();
+                let bytes = raw(&value)?;
+                fs::write(dir.join("result.json"), &bytes).unwrap();
+                Ok((value.clone(), crate::agent_loop::hash(&bytes)))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual, value);
+        assert_eq!(run.stage_receipt_pin(&path).unwrap(), exact);
+        assert_eq!(pin(&path).unwrap(), exact);
+        let mut resumed = make_run();
+        let (resumed_value, _) = resumed
+            .step_published("draft", "result.json", |_| {
+                panic!("do not republish a committed stage")
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(resumed_value, value);
+        assert_eq!(resumed.reused, 1);
+        fs::write(&path, b"changed").unwrap();
+        assert!(make_run()
+            .step_published("draft", "result.json", |_| panic!(
+                "do not republish a changed stage"
+            ))
+            .is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_file(root.join("draft.json")).unwrap();
+        fs::remove_dir(root.join("draft")).unwrap();
+        fs::remove_dir(root).unwrap();
     }
 }

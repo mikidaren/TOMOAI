@@ -520,9 +520,23 @@ pub(crate) use source_replacement_review::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use source_replacement_review::{PendingSourceReplacement, SourceReplacementSession};
 pub fn run_append_request(raw: &[u8]) -> Result<Value> {
-    run_append(raw, None)
+    run_append_request_impl(raw, false).map(|(value, _)| value)
+}
+pub(crate) fn run_append_request_published(raw: &[u8]) -> Result<(Value, String)> {
+    run_append_request_impl(raw, true)
+        .map(|(value, pin)| (value, pin.expect("published append pin")))
+}
+fn run_append_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Option<String>)> {
+    run_append_impl(raw, None, pin_requested)
 }
 fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
+    run_append_impl(raw, approved, false).map(|(value, _)| value)
+}
+fn run_append_impl(
+    raw: &[u8],
+    approved: Option<&Value>,
+    pin_requested: bool,
+) -> Result<(Value, Option<String>)> {
     let req: Request = serde_json::from_value(
         crate::request::strict_json_bounded(raw, 1024 * 1024)
             .map_err(|_| bad("progressive source append JSON"))?,
@@ -1039,12 +1053,11 @@ fn run_append(raw: &[u8], approved: Option<&Value>) -> Result<Value> {
     if compact {
         v["native_checkpoint_schema"] = cp["checkpoint_schema"].clone();
     }
-    fs::write(
-        req.out.join("progressive-component-draft.json"),
-        serde_json::to_vec(&v).map_err(|_| bad("progressive source receipt encoding"))?,
-    )
-    .map_err(|_| bad("progressive source receipt write"))?;
-    Ok(v)
+    let bytes = serde_json::to_vec(&v).map_err(|_| bad("progressive source receipt encoding"))?;
+    fs::write(req.out.join("progressive-component-draft.json"), &bytes)
+        .map_err(|_| bad("progressive source receipt write"))?;
+    let pin = pin_requested.then(|| crate::agent_loop::hash(&bytes));
+    Ok((v, pin))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
