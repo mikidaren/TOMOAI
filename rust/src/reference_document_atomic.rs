@@ -2,6 +2,11 @@
 //! Original logical plan bytes and every native source geometry ID are retained.
 use super::*;
 const NATIVE_CAP: usize = 64 * 1024 * 1024;
+// Public native AssembleBlocks physical command contract, not building totals.
+const NATIVE_ASSEMBLY_DEFINITIONS: usize = 4096;
+const NATIVE_ASSEMBLY_MEMBERS_AND_ROOTS: usize = 16384;
+const NATIVE_ASSEMBLY_GROUPS: usize = 4096;
+const NATIVE_BLOCK_MEMBERS: usize = 4096;
 
 pub(super) struct Compact {
     pub(super) batch: Value,
@@ -122,9 +127,39 @@ pub(super) fn derive(plan: &Value, source: &Value, source_raw: &[u8]) -> Result<
     {
         return Err(bad("atomic definition has no occurrence"));
     }
+    // The existing native compact carrier can perform several ordered
+    // AssembleBlocks edits in the same kernel batch. Define each Block once;
+    // create its occurrences with it; create the original groups only after
+    // all their member roots exist. Never duplicate definitions to fit a cap.
+    if groups.len() > NATIVE_ASSEMBLY_GROUPS {
+        return Err(bad(
+            "native group aggregate requires a separate grouped edit carrier",
+        ));
+    }
+    let mut pending = Vec::new();
+    let mut pending_count = 0usize;
+    for block in blocks {
+        let members = arr(&block["model_objects"])?.len();
+        let roots = arr(&block["instances"])?.len();
+        let count = checked_add(members, roots)?;
+        if members > NATIVE_BLOCK_MEMBERS || count > NATIVE_ASSEMBLY_MEMBERS_AND_ROOTS {
+            return Err(bad("one native Block exceeds the physical assembly member/root capacity; bulk insertion into an existing definition is required"));
+        }
+        if pending.len() == NATIVE_ASSEMBLY_DEFINITIONS
+            || checked_add(pending_count, count)? > NATIVE_ASSEMBLY_MEMBERS_AND_ROOTS
+        {
+            prefix.push(edit(
+                "block",
+                json!({"operation":"assemble_blocks","blocks":std::mem::take(&mut pending),"groups":[]}),
+            ));
+            pending_count = 0;
+        }
+        pending.push(block);
+        pending_count = checked_add(pending_count, count)?;
+    }
     prefix.push(edit(
         "block",
-        json!({"operation":"assemble_blocks","blocks":blocks,"groups":groups}),
+        json!({"operation":"assemble_blocks","blocks":pending,"groups":groups}),
     ));
     let physical = prefix.len();
     if physical >= commands.len() {
@@ -246,32 +281,9 @@ pub(super) fn verify(c: &Compact, source: &Value, next: &Value) -> Result<Value>
             "atomic assembly source history/snapshots or revision differs",
         ));
     }
-    let mut prefix = new_graph();
-    for (i, cmd) in cmds[..cmds.len() - 1].iter().enumerate() {
-        expected_prefix(&mut prefix, cmd)?;
-        if edits[prior.len() + i]
-            != json!({"records":[],"evolution":null,"document":prefix,"document_mutation":true})
-        {
-            return Err(bad("atomic assembly prefix differs"));
-        }
-    }
-    let mut final_graph = prefix;
     let old = current(source)?;
-    let consumed = expected_final(
-        &mut final_graph,
-        cmds.last().ok_or_else(|| bad("atomic command missing"))?,
-        &old,
-    )?;
-    let last = edits.last().ok_or_else(|| bad("atomic history missing"))?;
-    if last["document"] != final_graph
-        || last["evolution"] != Value::Null
-        || last["document_mutation"] != true
-    {
-        return Err(bad("atomic assembly final native graph differs"));
-    }
-    let mut ids = BTreeMap::new();
-    let mut remaining = Vec::new();
     let snapshots = arr(&source["snapshots"])?;
+    let mut live_ids = BTreeMap::new();
     for row in arr(&source["current"])? {
         let i = row
             .as_u64()
@@ -283,31 +295,65 @@ pub(super) fn verify(c: &Compact, source: &Value, next: &Value) -> Result<Value>
             .ok_or_else(|| bad("atomic source body"))?;
         let body: Value = serde_json::from_str(raw).map_err(|_| bad("atomic source archive"))?;
         let id = body["id"].as_str().ok_or_else(|| bad("atomic source ID"))?;
-        if consumed.contains(id) {
-            if ids.insert(id.to_owned(), row.clone()).is_some() {
-                return Err(bad("atomic consumed duplicate"));
+        if live_ids.insert(id.to_owned(), row.clone()).is_some() {
+            return Err(bad("atomic source duplicate body ID"));
+        }
+    }
+    let mut final_graph = new_graph();
+    let mut consumed = BTreeSet::new();
+    let mut assembly_steps = 0usize;
+    for (i, command) in cmds.iter().enumerate() {
+        let native = &edits[prior.len() + i];
+        if command["edit"]["kind"] == "block"
+            && command["edit"]["edit"]["operation"] == "assemble_blocks"
+        {
+            assembly_steps += 1;
+            let step = expected_final(&mut final_graph, command, &old)?;
+            let mut actual_ids = BTreeSet::new();
+            for row in arr(&native["records"])? {
+                let id = row["id"].as_str().ok_or_else(|| bad("atomic removal ID"))?;
+                let old_idx = live_ids
+                    .get(id)
+                    .ok_or_else(|| bad("unplanned atomic source removal"))?;
+                if row != &json!({"id":id,"before":old_idx,"after":null})
+                    || !actual_ids.insert(id.to_owned())
+                {
+                    return Err(bad("atomic root removal record differs"));
+                }
+            }
+            if actual_ids != step || step.iter().any(|id| !consumed.insert(id.clone())) {
+                return Err(bad("atomic removal set incomplete or repeated"));
             }
         } else {
-            remaining.push(row.clone());
+            if assembly_steps != 0 || !arr(&native["records"])?.is_empty() {
+                return Err(bad("unexpected edit after ordered atomic assembly began"));
+            }
+            expected_prefix(&mut final_graph, command)?;
         }
-    }
-    if ids.len() != consumed.len() || next["current"] != json!(remaining) {
-        return Err(bad("atomic live roots differ"));
-    }
-    let mut actual_ids = BTreeSet::new();
-    for row in arr(&last["records"])? {
-        let id = row["id"].as_str().ok_or_else(|| bad("atomic removal ID"))?;
-        let old_idx = ids
-            .get(id)
-            .ok_or_else(|| bad("unplanned atomic source removal"))?;
-        if row != &json!({"id":id,"before":old_idx,"after":null})
-            || !actual_ids.insert(id.to_owned())
+        if native["document"] != final_graph
+            || native["evolution"] != Value::Null
+            || native["document_mutation"] != true
         {
-            return Err(bad("atomic root removal record differs"));
+            return Err(bad(
+                "atomic assembly actual intermediate/final graph differs",
+            ));
         }
     }
-    if actual_ids != consumed {
-        return Err(bad("atomic removal set incomplete"));
+    let removed_indexes = consumed
+        .iter()
+        .map(|id| {
+            live_ids[id]
+                .as_u64()
+                .ok_or_else(|| bad("atomic removal snapshot index"))
+        })
+        .collect::<Result<BTreeSet<_>>>()?;
+    let remaining = arr(&source["current"])?
+        .iter()
+        .filter(|row| !row.as_u64().is_some_and(|i| removed_indexes.contains(&i)))
+        .cloned()
+        .collect::<Vec<_>>();
+    if assembly_steps == 0 || next["current"] != json!(remaining) {
+        return Err(bad("atomic live roots differ"));
     }
     let mut reserved = BTreeSet::new();
     for table in [
@@ -336,7 +382,7 @@ pub(super) fn verify(c: &Compact, source: &Value, next: &Value) -> Result<Value>
         return Err(bad("atomic reserved UUID inventory differs"));
     }
     Ok(
-        json!({"physical_mode":"atomic_flat_block_assembly","logical_document_edit_count":c.logical_count,"physical_native_command_count":c.physical_count,"prior_geometry_history_entries_preserved":prior.len(),"atomic_assembly_history_steps":1,"atomic_assembly_undo_reinstates_attached_source_roots":true,"consumed_source_bodies":consumed.len(),"sequential_checkpoint_lower_bound_bytes":c.lower_bound}),
+        json!({"physical_mode":"atomic_flat_block_assembly","logical_document_edit_count":c.logical_count,"physical_native_command_count":c.physical_count,"prior_geometry_history_entries_preserved":prior.len(),"atomic_assembly_history_steps":assembly_steps,"atomic_assembly_undo_reinstates_attached_source_roots":assembly_steps==1,"consumed_source_bodies":consumed.len(),"sequential_checkpoint_lower_bound_bytes":c.lower_bound}),
     )
 }
 

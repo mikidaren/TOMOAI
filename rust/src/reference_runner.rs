@@ -72,7 +72,7 @@ fn read_bounded(p: &Path, cap: usize) -> Result<Vec<u8>> {
         return Err(bad("artifact must be regular file"));
     }
     let mut b = Vec::new();
-    f.take((cap + 1) as u64)
+    f.take(cap.saturating_add(1) as u64)
         .read_to_end(&mut b)
         .map_err(|_| bad("cannot read artifact"))?;
     if b.len() > cap {
@@ -313,9 +313,6 @@ fn verify_voids(path: &Path, plan: &Value) -> Result<Value> {
     let zones = plan["protected_voids"]
         .as_array()
         .ok_or_else(|| bad("missing protected voids"))?;
-    if zones.len() > 2048 || bodies.len() > 2048 {
-        return Err(bad("void check budget exceeded"));
-    }
     let mut clear = 0usize;
     let mut conflicts = Vec::new();
     for z in zones {
