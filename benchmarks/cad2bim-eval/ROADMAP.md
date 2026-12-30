@@ -1,13 +1,14 @@
 # CAD2BIM evaluation handoff
 
-On resume fetch origin main, read this file on origin/main, inspect active worktrees and all open TOMOAI PRs. Resume the earliest unchecked item or its existing branch. One open PR across the entire repository, including drafts. Use only benchmarks/cad2bim-eval and tools/cad2bim-harness. Keep generated IFC, DXF, answers and private reports outside Git. Run node tools/check-handoff.mjs and the relevant tests before each commit. Record the base, measurements, PR and remaining limits here.
+On resume fetch origin main, read this file on origin/main, inspect active worktrees and all open TOMOAI PRs. Resume the earliest unchecked item or its existing branch. Follow current AGENTS.md. At most five open PRs across the repository including drafts, with only one per task. Use only benchmarks/cad2bim-eval and tools/cad2bim-harness. Keep generated IFC, DXF, answers and private reports outside Git. Run node tools/check-handoff.mjs and the relevant tests before each commit. Record the base, measurements, PR and remaining limits here.
 
 - [x] E1 · Independent IFC reader, eight-class spatial scores and validation. Base `fa03107aab576fad169c22557a126543920467e5`. [PR 214](https://github.com/mikidaren/TOMOAI/pull/214). Local handoff, Ruff and 17 tests passed. See [commands and scoring policy](README.md).
 - [x] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
 - [x] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
 - [x] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
 - [x] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
-- [ ] E5 · Read-only evidence extractor and six construction knowledge contracts. Record precision, recall, elapsed time, sidecar hashes, micrometre ranges and contacts.
+- [x] E5a · DXF evidence contract, synthetic matching and six-family knowledge audit.
+- [ ] E5b · Measure native extraction precision, recall and elapsed time on all 20 small E2 drawings.
 - [ ] E6 · BASELINE.md with ten-by-eight thresholds, memory and runtime budgets. Rehearse generation, disconnected execution, scoring and diagnostic report.
 
 ## E1 evidence
@@ -54,4 +55,10 @@ Base `5e81a52c07392181aea61b967d32296f72656cf0`. [PR 216](https://github.com/mik
 
 Base `244ddf23c23c3befba7789f89aaa4a8432fd4179`. [PR 217](https://github.com/mikidaren/TOMOAI/pull/217). Local handoff and Ruff passed. 61 tests passed on Windows, one Linux-only skip. [Commands and limitations](DIAGNOSTICS.md). Combined fault injection at 25 mm pitch scored 19.98 vs 100.00 before. Recovered (+350, -225) mm, L1 zero and L2 +80 mm with 51 pairs each, one L1 column classified as wall, one missing L2 window and one extra L1 rail. All eight regressions flagged. Chrome rendered the 19,144-byte two-storey offline report. Separate 10,000 vs 9,500 noisy component alignment recovered the planted reflection, quarter turn, translation and all 9,000 matches in 1.61 s. Discrete orientation and component matching are approximate diagnostics.
 
-Next entry is E5. Use kernel dxf-building-evidence with the E2 CLI and read-only family manifests. Keep missing E2 predictions explicit in E6.
+## E5 evidence
+
+Base `86e76e9166d856cfa8ee5a4bee0eeeba94c61d8a`. [PR 225](https://github.com/mikidaren/TOMOAI/pull/225). Handoff and Ruff passed. Linux unittest discovery passed 72 with 7 platform or native skips. [Read-only contracts](CONTRACTS.md). On Linux, exact-tag union retrieved 21/21 examples from six families. Verified the card, manifest, sidecar and 3DM pins, 275 parameter ranges, 452 members and 544 contacts. The casement window center mullion lacks contact evidence. Its card is excluded from the eight-class lookup. Linux E3 process isolation also launched an actual child with a verified changed network namespace.
+
+The E2 geometric oracle has 32 window/curtain-wall targets, 35 flights, 156 adjacent spans and 60 full chains. Synthetic packet tests cover matching, duplicates, missing results and changed files. No compatible native binary or complete native capture set was available on this Linux host. No extractor score is claimed.
+
+Next entry is E5b. Run the native command in CONTRACTS.md and record the actual evidence.json summary. Keep missing E2 predictions explicit in E6.
