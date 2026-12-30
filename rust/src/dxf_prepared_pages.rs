@@ -6,9 +6,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cell::RefCell,
     ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
 };
 const CAP: usize = 8 * 1024 * 1024;
 // Local executable digest only (64 KiB streaming); source page and provider budgets are unchanged.
@@ -16,7 +19,7 @@ const MAX_SOURCE_CARRIER_BYTES: u64 = 1024 * 1024 * 1024;
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreparedDxfPagePin {
     pub root: PathBuf,
@@ -26,6 +29,50 @@ pub struct PreparedDxfPagePin {
 pub(crate) struct PreparedDxfPages {
     pub(crate) pin: PreparedDxfPagePin,
     pub(crate) index: Value,
+}
+// Case-local snapshots use exact source/native/index pins, with cheap file
+// metadata changes forcing a fresh verification. Individual page reads retain
+// the original content-hash check; no pages are cached here.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FileStamp(u64, SystemTime);
+impl FileStamp {
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        let m = fs::metadata(path).ok()?;
+        Some(Self(m.len(), m.modified().ok()?))
+    }
+}
+#[derive(Clone, Eq, PartialEq)]
+struct PreparedKey {
+    pin: PreparedDxfPagePin,
+    source: PathBuf,
+    source_sha: String,
+    native: PathBuf,
+    native_sha: String,
+    units: Option<String>,
+}
+impl PreparedKey {
+    fn stamps(&self) -> Option<[FileStamp; 3]> {
+        Some([
+            FileStamp::read(&self.source)?,
+            FileStamp::read(&self.native)?,
+            FileStamp::read(&self.pin.root.join("index.json"))?,
+        ])
+    }
+}
+type CachedPrepared = (PreparedKey, [FileStamp; 3], Arc<PreparedDxfPages>);
+thread_local! {
+    static CASE_PREPARED: RefCell<Option<Vec<CachedPrepared>>> = const { RefCell::new(None) };
+}
+pub(crate) struct CasePreparedScope(Option<Vec<CachedPrepared>>);
+impl Drop for CasePreparedScope {
+    fn drop(&mut self) {
+        CASE_PREPARED.with(|cache| {
+            cache.replace(self.0.take());
+        });
+    }
+}
+pub(crate) fn begin_case_prepared_scope() -> CasePreparedScope {
+    CasePreparedScope(CASE_PREPARED.with(|cache| cache.replace(Some(Vec::new()))))
 }
 fn check_inputs(source: &Path, sha: &str, native: &Path, native_sha: &str) -> Result<()> {
     if digest_local_drawing_source(source, MAX_LOCAL_DXF_PAGED_SOURCE_BYTES)? != sha
@@ -63,7 +110,26 @@ impl PreparedDxfPages {
         native: &Path,
         native_sha: &str,
         units: Option<&str>,
-    ) -> Result<Self> {
+    ) -> Result<Arc<Self>> {
+        let key = PreparedKey {
+            pin: pin.clone(),
+            source: source.to_owned(),
+            source_sha: sha.to_owned(),
+            native: native.to_owned(),
+            native_sha: native_sha.to_owned(),
+            units: units.map(str::to_owned),
+        };
+        let stamps = key.stamps();
+        if let Some(hit) = CASE_PREPARED.with(|cache| {
+            cache
+                .borrow()
+                .as_ref()?
+                .iter()
+                .find(|(k, m, _)| k == &key && Some(m) == stamps.as_ref())
+                .map(|(_, _, v)| Arc::clone(v))
+        }) {
+            return Ok(hit);
+        }
         check_inputs(source, sha, native, native_sha)?;
         if pin.native_sha256 != native_sha {
             return Err(bad("prepared native carrier pin differs"));
@@ -94,14 +160,27 @@ impl PreparedDxfPages {
         if expected_units.is_some_and(|u| index["resolved_units"] != u) {
             return Err(bad("prepared source units differ"));
         }
-        Ok(Self {
+        let prepared = Arc::new(Self {
             pin: PreparedDxfPagePin {
                 root,
                 index_sha256: pin.index_sha256,
                 native_sha256: pin.native_sha256,
             },
             index,
-        })
+        });
+        if let Some(stamps) = stamps.filter(|m| Some(m) == key.stamps().as_ref()) {
+            CASE_PREPARED.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if let Some(entries) = cache.as_mut() {
+                    entries.retain(|(k, _, _)| k != &key);
+                    if entries.len() >= 2 {
+                        entries.remove(0);
+                    }
+                    entries.push((key, stamps, Arc::clone(&prepared)));
+                }
+            });
+        }
+        Ok(prepared)
     }
     fn page(&self, row: &Value) -> Result<Value> {
         let raw = pinned_file(

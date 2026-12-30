@@ -1,17 +1,21 @@
 //! Per-sheet cross-file nominal axis registration from immutable native-derived
 //! inventories. Missing axis labels stay missing; no whole-sheet mirroring guess.
 use crate::{
-    dxf_prepared_pages::{PreparedDxfPagePin, PreparedDxfPages},
+    dxf_prepared_pages::{FileStamp, PreparedDxfPagePin, PreparedDxfPages},
     types::{ErrorCode, Fault, Result},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryPin {
     pub source_id: String,
@@ -41,22 +45,305 @@ struct Request {
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
 }
-pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) -> Result<Value> {
-    let (native, native_sha) = match (&p.source_native, &p.source_native_sha256) {
-        (Some(path), Some(pin)) => (path.as_path(), pin.as_str()),
-        (None, None) => (native, native_sha),
-        _ => return Err(bad("source native carrier path and pin must be paired")),
+const INVENTORY_FILE_CAP: u64 = 512 * 1024 * 1024;
+// Parsed JSON is much larger than the source bytes. Estimate retained heap
+// conservatively, rather than treating the 214 MiB file as a 214 MiB cache.
+// An oversized inventory still works, just without retention.
+const CASE_INVENTORY_HEAP_BUDGET: usize = 1536 * 1024 * 1024;
+fn estimated_json_heap(v: &Value) -> usize {
+    match v {
+        Value::String(s) => s.capacity(),
+        Value::Array(a) => a
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Value>())
+            .saturating_add(
+                a.iter()
+                    .map(estimated_json_heap)
+                    .fold(0usize, usize::saturating_add),
+            ),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| {
+                // Conservatively charge two complete key/value slots and tree
+                // overhead per occupied entry, plus separately allocated strings.
+                (2 * std::mem::size_of::<(String, Value)>() + 2 * std::mem::size_of::<usize>())
+                    .saturating_add(k.capacity())
+                    .saturating_add(estimated_json_heap(v))
+            })
+            .fold(0usize, usize::saturating_add),
+        _ => 0,
+    }
+}
+#[derive(Clone, Eq, PartialEq)]
+struct InventoryCacheKey {
+    pin: InventoryPin,
+    native: PathBuf,
+    native_sha: String,
+}
+impl InventoryCacheKey {
+    fn new(p: &InventoryPin, native: &Path, native_sha: &str) -> Result<Self> {
+        let (native, native_sha) = match (&p.source_native, &p.source_native_sha256) {
+            (Some(path), Some(pin)) => (path.as_path(), pin.as_str()),
+            (None, None) => (native, native_sha),
+            _ => return Err(bad("source native carrier path and pin must be paired")),
+        };
+        Ok(Self {
+            pin: p.clone(),
+            native: native.to_owned(),
+            native_sha: native_sha.to_owned(),
+        })
+    }
+    fn stamps(&self, index: &Path) -> Option<[FileStamp; 4]> {
+        Some([
+            FileStamp::read(&self.pin.inventory)?,
+            FileStamp::read(&self.pin.drawing)?,
+            FileStamp::read(&self.native)?,
+            FileStamp::read(index)?,
+        ])
+    }
+}
+// Only the unplaced 2D source extraction is reusable. Candidate selection
+// and all per-level IDs, datums, joins, support trimming and native geometry
+// still run afresh in the caller.
+const CASE_SCOPE_CANDIDATE_HEAP_BUDGET: usize = 32 * 1024 * 1024;
+#[derive(Clone, PartialEq)]
+struct ScopeGeometryKey {
+    scope_id: String,
+    bounds: [u64; 4],
+    tolerance: u64,
+}
+type ScopeGeometry = (ScopeGeometryKey, Arc<Value>, usize);
+struct CachedInventory {
+    key: InventoryCacheKey,
+    index: PathBuf,
+    stamps: [FileStamp; 4],
+    value: Arc<Value>,
+    estimated_heap: usize,
+    scoped_geometry: Vec<ScopeGeometry>,
+}
+// A provenance-only source may be needed in a draft's receipt even when
+// no geometry scope from it was selected. Retain the tiny verified identity
+// in the same case scope independently of eviction of its parsed inventory.
+struct VerifiedInventoryIdentity {
+    key: InventoryCacheKey,
+    index: PathBuf,
+    stamps: [FileStamp; 4],
+}
+#[derive(Default)]
+struct CaseInventories {
+    parsed: Vec<CachedInventory>,
+    verified: Vec<VerifiedInventoryIdentity>,
+}
+thread_local! {
+    static CASE_INVENTORIES: RefCell<Option<CaseInventories>> = const { RefCell::new(None) };
+}
+pub(crate) struct CaseInventoryScope(Option<CaseInventories>);
+impl Drop for CaseInventoryScope {
+    fn drop(&mut self) {
+        CASE_INVENTORIES.with(|cache| {
+            cache.replace(self.0.take());
+        });
+    }
+}
+pub(crate) fn begin_case_inventory_scope() -> CaseInventoryScope {
+    CaseInventoryScope(
+        CASE_INVENTORIES.with(|cache| cache.replace(Some(CaseInventories::default()))),
+    )
+}
+fn cached_inventory(key: &InventoryCacheKey) -> Option<Arc<Value>> {
+    CASE_INVENTORIES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let entries = &mut cache.as_mut()?.parsed;
+        let i = entries.iter().position(|e| &e.key == key)?;
+        let e = entries.remove(i);
+        if key.stamps(&e.index).as_ref() != Some(&e.stamps) {
+            return None;
+        }
+        let value = Arc::clone(&e.value);
+        entries.push(e);
+        Some(value)
+    })
+}
+fn retain_inventory(entry: CachedInventory) {
+    if entry.estimated_heap > CASE_INVENTORY_HEAP_BUDGET {
+        return;
+    }
+    CASE_INVENTORIES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let Some(state) = cache.as_mut() else {
+            return;
+        };
+        let entries = &mut state.parsed;
+        entries.retain(|e| e.key != entry.key);
+        while entries.len() >= 2
+            || entries.iter().map(|e| e.estimated_heap).sum::<usize>() + entry.estimated_heap
+                > CASE_INVENTORY_HEAP_BUDGET
+        {
+            entries.remove(0);
+        }
+        entries.push(entry);
+    });
+}
+pub(crate) fn scoped_component_candidates_cached(
+    inventory: &Arc<Value>,
+    scope_id: &str,
+    bounds: [f64; 4],
+    tolerance: f64,
+    _transform: &Value,
+    _allowed_classes: &[String],
+) -> Result<Value> {
+    let key = ScopeGeometryKey {
+        scope_id: scope_id.to_owned(),
+        bounds: bounds.map(f64::to_bits),
+        tolerance: tolerance.to_bits(),
     };
-    let actual = crate::reference_runner::digest_file(&p.inventory, 512 * 1024 * 1024)?;
+    let cached = CASE_INVENTORIES.with(|cache| {
+        let cache = cache.borrow();
+        let entry = cache
+            .as_ref()?
+            .parsed
+            .iter()
+            .find(|e| Arc::ptr_eq(inventory, &e.value))?;
+        entry
+            .scoped_geometry
+            .iter()
+            .find(|(k, _, _)| k == &key)
+            .map(|(_, v, _)| Arc::clone(v))
+    });
+    if let Some(v) = cached {
+        // The bounded candidate DTO is mutable per floor; never clone the
+        // much larger underlying immutable source inventory.
+        return Ok(v.as_ref().clone());
+    }
+    let v =
+        crate::dxf_semantic_inventory::scoped_component_candidates(inventory, bounds, tolerance)?;
+    let estimated = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&v));
+    if estimated <= CASE_SCOPE_CANDIDATE_HEAP_BUDGET {
+        CASE_INVENTORIES.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let Some(state) = cache.as_mut() else {
+                return;
+            };
+            let Some(entry) = state
+                .parsed
+                .iter_mut()
+                .find(|e| Arc::ptr_eq(inventory, &e.value))
+            else {
+                return;
+            };
+            while entry.scoped_geometry.len() >= 4
+                || entry
+                    .scoped_geometry
+                    .iter()
+                    .map(|(_, _, n)| *n)
+                    .sum::<usize>()
+                    + estimated
+                    > CASE_SCOPE_CANDIDATE_HEAP_BUDGET
+            {
+                entry.scoped_geometry.remove(0);
+            }
+            entry
+                .scoped_geometry
+                .push((key, Arc::new(v.clone()), estimated));
+        });
+    }
+    Ok(v)
+}
+fn remember_verified_identity(key: &InventoryCacheKey, index: &Path, stamps: &[FileStamp; 4]) {
+    CASE_INVENTORIES.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let Some(state) = cache.as_mut() else {
+            return;
+        };
+        let rows = &mut state.verified;
+        rows.retain(|v| &v.key != key);
+        // A case has two primary drawings and may have validated successors.
+        // Bound even the small identity memo; eviction just falls back to full validation.
+        if rows.len() >= 4 {
+            rows.remove(0);
+        }
+        rows.push(VerifiedInventoryIdentity {
+            key: key.clone(),
+            index: index.to_owned(),
+            stamps: stamps.clone(),
+        });
+    });
+}
+fn verified_inventory_identity(key: &InventoryCacheKey) -> bool {
+    CASE_INVENTORIES.with(|cache| {
+        let cache = cache.borrow();
+        cache.as_ref().is_some_and(|state| {
+            state
+                .verified
+                .iter()
+                .any(|v| &v.key == key && key.stamps(&v.index).as_ref() == Some(&v.stamps))
+        })
+    })
+}
+pub(crate) fn verified_inventory_receipt(
+    p: &InventoryPin,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Value> {
+    let key = InventoryCacheKey::new(p, native, native_sha)?;
+    if !verified_inventory_identity(&key) {
+        // Standalone, changed or unseen source: run the original full pin,
+        // identity/coverage and prepared index checks. This provenance-only
+        // load must not evict actual selected source geometry.
+        load_inventory_impl(p, native, native_sha, false)?;
+    }
+    Ok(
+        json!({"source_id":p.source_id,"source_sha256":p.source_sha256,"inventory_sha256":p.inventory_sha256,"all_native_pages_read":true}),
+    )
+}
+pub(crate) fn load_inventory(
+    p: &InventoryPin,
+    native: &Path,
+    native_sha: &str,
+) -> Result<Arc<Value>> {
+    load_inventory_impl(p, native, native_sha, true)
+}
+fn load_inventory_impl(
+    p: &InventoryPin,
+    native: &Path,
+    native_sha: &str,
+    retain_parsed: bool,
+) -> Result<Arc<Value>> {
+    let key = InventoryCacheKey::new(p, native, native_sha)?;
+    let native = key.native.as_path();
+    let native_sha = key.native_sha.as_str();
+    if let Some(v) = cached_inventory(&key) {
+        return Ok(v);
+    }
+    // One bounded file read; the hash is over the bytes actually parsed.
+    let file = fs::File::open(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
+    let m = file
+        .metadata()
+        .map_err(|_| bad("source semantic inventory metadata"))?;
+    if !m.is_file() || m.len() == 0 || m.len() > INVENTORY_FILE_CAP {
+        return Err(bad("source semantic inventory size/type"));
+    }
+    let initial_inventory_stamp = FileStamp::read(&p.inventory);
+    let mut raw = Vec::with_capacity(m.len() as usize);
+    file.take(INVENTORY_FILE_CAP + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| bad("source semantic inventory read"))?;
+    if raw.len() as u64 != m.len() {
+        return Err(bad("source semantic inventory size changed"));
+    }
+    let actual: String = Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     if actual != p.inventory_sha256 {
         return Err(Fault::new(
             ErrorCode::Stale,
             "source semantic inventory pin differs",
         ));
     }
-    let raw = fs::read(&p.inventory).map_err(|_| bad("source semantic inventory read"))?;
     let v: Value =
         serde_json::from_slice(&raw).map_err(|_| bad("source semantic inventory JSON"))?;
+    drop(raw);
     if v["schema"] != "tomoai.dxf-semantic-inventory/1"
         || v["source_id"] != p.source_id
         || v["source_sha256"] != p.source_sha256
@@ -67,6 +354,8 @@ pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) 
     }
     let prepared: PreparedDxfPagePin = serde_json::from_value(v["prepared_pages"].clone())
         .map_err(|_| bad("complete prepared native source evidence required"))?;
+    let index_path = prepared.root.join("index.json");
+    let stamps = key.stamps(&index_path);
     let index = PreparedDxfPages::load(
         prepared,
         &p.drawing,
@@ -81,6 +370,26 @@ pub(crate) fn load_inventory(p: &InventoryPin, native: &Path, native_sha: &str) 
         return Err(bad(
             "source inventory counts differ from pinned native cache",
         ));
+    }
+    let v = Arc::new(v);
+    if initial_inventory_stamp.is_some()
+        && initial_inventory_stamp.as_ref() == stamps.as_ref().map(|m| &m[0])
+    {
+        if let Some(stamps) = stamps.filter(|m| Some(m) == key.stamps(&index_path).as_ref()) {
+            remember_verified_identity(&key, &index_path, &stamps);
+            if retain_parsed && CASE_INVENTORIES.with(|cache| cache.borrow().is_some()) {
+                let estimated_heap =
+                    std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&v));
+                retain_inventory(CachedInventory {
+                    key,
+                    index: index_path,
+                    stamps,
+                    value: Arc::clone(&v),
+                    estimated_heap,
+                    scoped_geometry: Vec::new(),
+                });
+            }
+        }
     }
     Ok(v)
 }
@@ -783,5 +1092,189 @@ mod local_grid_tests {
         assert!(compare(&reference, &target, 1e-6, &r, &t)["nominal_mapping"].is_null());
         t.remove("C");
         assert!(compare(&reference, &target, 1e-6, &r, &t)["nominal_mapping"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod retained_inventory_snapshot_tests {
+    use super::*;
+    #[test]
+    #[ignore = "actual retained inventory/native pins; no source reparse"]
+    fn actual_retained_case_inventory_cache() {
+        let pin: InventoryPin = serde_json::from_slice(
+            &fs::read(std::env::var_os("TOMOAI_ACTUAL_CACHE_INVENTORY_PIN").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let native = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_CACHE_NATIVE").unwrap());
+        let native_sha = std::env::var("TOMOAI_ACTUAL_CACHE_NATIVE_SHA").unwrap();
+        let _prepared = crate::dxf_prepared_pages::begin_case_prepared_scope();
+        let first;
+        {
+            let _case = begin_case_inventory_scope();
+            // Actual draft requests carry two source pins but select geometry
+            // from only one. Load the other source as earlier stages do,
+            // before selecting the architectural inventory.
+            let other: Option<InventoryPin> =
+                std::env::var_os("TOMOAI_ACTUAL_CACHE_OTHER_INVENTORY_PIN")
+                    .map(|p| serde_json::from_slice(&fs::read(p).unwrap()).unwrap());
+            if let Some(other) = &other {
+                let v = load_inventory(other, &native, &native_sha).unwrap();
+                eprintln!(
+                    "actual other source bytes={} parsed heap estimate={}",
+                    fs::metadata(&other.inventory).unwrap().len(),
+                    std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&v))
+                );
+                drop(v);
+            }
+            let t = std::time::Instant::now();
+            first = load_inventory(&pin, &native, &native_sha).unwrap();
+            let load_seconds = t.elapsed().as_secs_f64();
+            let estimate = std::mem::size_of::<Value>().saturating_add(estimated_json_heap(&first));
+            eprintln!(
+                "actual source bytes={} parsed heap estimate={} first_load_seconds={load_seconds}",
+                fs::metadata(&pin.inventory).unwrap().len(),
+                estimate
+            );
+            assert!(
+                estimate <= CASE_INVENTORY_HEAP_BUDGET,
+                "actual inventory exceeds cache budget"
+            );
+            let t = std::time::Instant::now();
+            let second = load_inventory(&pin, &native, &native_sha).unwrap();
+            assert!(Arc::ptr_eq(&first, &second));
+            eprintln!("exact repeat load seconds={}", t.elapsed().as_secs_f64());
+            // Optional actual, already registered source scope. Compare two
+            // candidate DTOs and mutate the returned copy, never the cache.
+            if let Ok(scope_id) = std::env::var("TOMOAI_ACTUAL_CACHE_SCOPE_ID") {
+                let scope = first["sheet_grid_scopes"]["sheet_grid_candidates"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["sheet_grid_candidate_id"] == scope_id)
+                    .unwrap();
+                let bounds: [f64; 4] =
+                    serde_json::from_value(scope["grid_bounds_xy_m"].clone()).unwrap();
+                let transform = &scope["nominal_mapping"];
+                let classes = vec!["wall".to_owned(), "door".to_owned(), "window".to_owned()];
+                let t = std::time::Instant::now();
+                let expected = scoped_component_candidates_cached(
+                    &first, &scope_id, bounds, 0.0005, transform, &classes,
+                )
+                .unwrap();
+                eprintln!(
+                    "actual initial scope extraction seconds={}",
+                    t.elapsed().as_secs_f64()
+                );
+                // The normal envelope and jamb supplement use the same raw
+                // drawing scope but different class filters. A subsequent
+                // mapping also must not influence extraction in source XY.
+                let key = ScopeGeometryKey {
+                    scope_id: scope_id.clone(),
+                    bounds: bounds.map(f64::to_bits),
+                    tolerance: 0.0005f64.to_bits(),
+                };
+                let cached = || {
+                    CASE_INVENTORIES.with(|cache| {
+                        let cache = cache.borrow();
+                        let entry = cache
+                            .as_ref()?
+                            .parsed
+                            .iter()
+                            .find(|e| Arc::ptr_eq(&first, &e.value))?;
+                        assert_eq!(entry.scoped_geometry.len(), 1);
+                        entry
+                            .scoped_geometry
+                            .iter()
+                            .find(|(k, _, _)| *k == key)
+                            .map(|(_, v, _)| Arc::clone(v))
+                    })
+                };
+                let first_raw = cached().expect("actual scope fits the retained raw DTO budget");
+                let t = std::time::Instant::now();
+                let mut repeat = scoped_component_candidates_cached(
+                    &first,
+                    &scope_id,
+                    bounds,
+                    0.0005,
+                    &json!({"translation_m": [1.0, -2.0]}),
+                    &["wall".to_owned()],
+                )
+                .unwrap();
+                assert!(Arc::ptr_eq(&first_raw, &cached().unwrap()));
+                eprintln!(
+                    "actual repeat scope extraction seconds={}",
+                    t.elapsed().as_secs_f64()
+                );
+                assert_eq!(expected, repeat);
+                repeat["connected_line_candidates"] = json!([]);
+                assert_eq!(
+                    expected,
+                    scoped_component_candidates_cached(
+                        &first, &scope_id, bounds, 0.0005, transform, &classes
+                    )
+                    .unwrap()
+                );
+            }
+
+            let mut wrong = InventoryCacheKey {
+                pin: pin.clone(),
+                native: pin.source_native.clone().unwrap_or_else(|| native.clone()),
+                native_sha: pin
+                    .source_native_sha256
+                    .clone()
+                    .unwrap_or_else(|| native_sha.clone()),
+            };
+            wrong.pin.inventory_sha256 = "different-pin".into();
+            assert!(cached_inventory(&wrong).is_none());
+            assert!(!verified_inventory_identity(&wrong));
+            if let Some(other) = &other {
+                let key = InventoryCacheKey::new(other, &native, &native_sha).unwrap();
+                assert!(verified_inventory_identity(&key));
+                let retained = CASE_INVENTORIES.with(|cache| {
+                    cache
+                        .borrow()
+                        .as_ref()
+                        .unwrap()
+                        .parsed
+                        .iter()
+                        .any(|e| e.key == key)
+                });
+                let t = std::time::Instant::now();
+                let descriptor = verified_inventory_receipt(other, &native, &native_sha).unwrap();
+                eprintln!(
+                    "actual unselected source parsed retained={retained}, descriptor seconds={}",
+                    t.elapsed().as_secs_f64()
+                );
+                assert_eq!(
+                    descriptor,
+                    json!({"source_id":other.source_id,"source_sha256":other.source_sha256,"inventory_sha256":other.inventory_sha256,"all_native_pages_read":true})
+                );
+                assert!(Arc::ptr_eq(
+                    &first,
+                    &load_inventory(&pin, &native, &native_sha).unwrap()
+                ));
+            }
+            // Prove an actual verified source descriptor survives parsed LRU
+            // eviction and does not reinsert a full inventory.
+            let key = InventoryCacheKey::new(&pin, &native, &native_sha).unwrap();
+            CASE_INVENTORIES.with(|cache| cache.borrow_mut().as_mut().unwrap().parsed.clear());
+            assert!(cached_inventory(&key).is_none());
+            assert!(verified_inventory_identity(&key));
+            let t = std::time::Instant::now();
+            assert_eq!(
+                verified_inventory_receipt(&pin, &native, &native_sha).unwrap(),
+                json!({"source_id":pin.source_id,"source_sha256":pin.source_sha256,"inventory_sha256":pin.inventory_sha256,"all_native_pages_read":true})
+            );
+            assert!(cached_inventory(&key).is_none());
+            eprintln!(
+                "actual verified evicted source descriptor seconds={}",
+                t.elapsed().as_secs_f64()
+            );
+        }
+        assert!(CASE_INVENTORIES.with(|c| c.borrow().is_none()));
+        assert_eq!(
+            crate::reference_runner::digest_file(&pin.inventory, INVENTORY_FILE_CAP).unwrap(),
+            pin.inventory_sha256
+        );
     }
 }
