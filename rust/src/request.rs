@@ -100,6 +100,17 @@ pub(crate) fn strict_json_bounded_depth(
     Ok(value)
 }
 
+/// Local native page indices may describe arbitrarily many bounded pages.
+/// Preserve the same duplicate-key and nesting rules without a total byte cap.
+pub(crate) fn strict_source_index_reader<R: std::io::Read>(
+    reader: R,
+) -> std::result::Result<Value, serde_json::Error> {
+    let mut d = serde_json::Deserializer::from_reader(reader);
+    let value = StrictValue(0, MAX_DEPTH).deserialize(&mut d)?;
+    d.end()?;
+    Ok(value)
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanRequest {

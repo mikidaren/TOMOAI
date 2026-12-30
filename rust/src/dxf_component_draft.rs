@@ -2160,13 +2160,10 @@ fn run_draft_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Opt
             let r = json!({"schema":"tomoai.dxf-semantic-inventory-request/1","source_id":id,"drawing":source["path"],"source_sha256":source["sha256"],
             "native":req.native,"native_sha256":req.native_sha256,"out":path,"unit_assumption":source["unit_assumption"],
             "owner_nominal_level_m":source["owner_nominal_level_m"]});
-            let inventory = crate::dxf_semantic_inventory::run_inventory_request(
-                &serde_json::to_vec(&r).map_err(|_| bad("inventory request"))?,
-            )?;
-            let inventory_pin = crate::reference_runner::digest_file(
-                &path.join("semantic-inventory.json"),
-                128 * 1024 * 1024,
-            )?;
+            let (inventory, inventory_pin) =
+                crate::dxf_semantic_inventory::run_inventory_request_published(
+                    &serde_json::to_vec(&r).map_err(|_| bad("inventory request"))?,
+                )?;
             inventories.push(json!({"source_id":id,"source_sha256":source["sha256"],"inventory_sha256":inventory_pin,
             "inventory_relative_leaf":format!("source-{:03}/semantic-inventory.json",i+1),"all_native_pages_read":inventory["all_native_pages_read"]}));
             collect_picks(

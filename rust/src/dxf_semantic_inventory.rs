@@ -19,8 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
-    io::Write,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -79,14 +78,6 @@ fn default_time() -> u64 {
 }
 fn bad(s: &str) -> Fault {
     Fault::new(ErrorCode::InvalidIntent, s)
-}
-fn save(path: &Path, v: &Value) -> Result<()> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .and_then(|mut f| f.write_all(&serde_json::to_vec(v).map_err(std::io::Error::other)?))
-        .map_err(|_| bad("semantic receipt publication"))
 }
 fn tokens(name: &str) -> Vec<String> {
     name.to_uppercase()
@@ -331,6 +322,12 @@ fn label_basis(
     (chosen, evidence)
 }
 pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
+    run_inventory_request_impl(raw, false).map(|(v, _)| v)
+}
+pub(crate) fn run_inventory_request_published(raw: &[u8]) -> Result<(Value, String)> {
+    run_inventory_request_impl(raw, true).map(|(v, pin)| (v, pin.expect("published inventory pin")))
+}
+fn run_inventory_request_impl(raw: &[u8], pin_requested: bool) -> Result<(Value, Option<String>)> {
     let v = crate::request::strict_json_bounded(raw, 1024 * 1024)
         .map_err(|_| bad("invalid semantic request"))?;
     let req: Request =
@@ -597,7 +594,11 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
         json!({"state":"source_inventory_only","connected_line_candidates":[],"parallel_band_candidates":[]})
     };
     let result = json!({"schema":"tomoai.dxf-semantic-inventory/1","source_id":req.source_id,"source_sha256":req.source_sha256,"native_sha256":req.native_sha256,"units":units,"coordinates":"native source coordinates in resolved nominal metres","source_pages":pages,"source_record_count":records.len(),"native_curve_count":curves.values().map(Vec::len).sum::<usize>(),"all_native_pages_read":complete,"native_geometry_report_complete":native_complete,"source_layer_counts":layer_counts,"single_candidate_record_counts_by_class":counts,"single_candidate_record_counts_by_family":families,"ambiguous_geometry_records":ambiguous,"unclassified_geometry_records":unknown,"auxiliary_geometry_records":auxiliary,"pending_segment_records":pending_segments,"context_records":nongeometry,"native_unadmitted_records":omitted,"wide_centerline_candidate_records":wide_candidates,"semantic_records":out,"scope_region_xy_m":req.scope_region_xy_m,"prepared_pages":prepared.as_ref().map(|p|p.pin.clone()),"component_candidates":component_candidates,"native_label_evidence":label_evidence,"sheet_grid_scopes":sheet_grid_scopes,"native_building_evidence":native_building_evidence,"fault":fault,"classification_scope":"source-record candidates, not complete building components; walls/doors/windows need grouping, opening and level evidence","physical_registration_verified":false,"measurement_verified":false,"provider_calls":0,"geometry_written":false,"source_unchanged":true,"elapsed_ms":start.elapsed().as_millis()});
-    save(&req.out.join("semantic-inventory.json"), &result)?;
+    let published = crate::reference_runner::write_source_json(
+        &req.out.join("semantic-inventory.json"),
+        &result,
+        pin_requested || req.summary_only,
+    )?;
     if req.summary_only {
         let mut summary = result;
         summary
@@ -606,13 +607,11 @@ pub fn run_inventory_request(raw: &[u8]) -> Result<Value> {
             .remove("semantic_records");
         summary["native_label_evidence"]["labels"] = json!(null);
         summary["semantic_inventory_leaf"] = json!("semantic-inventory.json");
-        summary["semantic_inventory_sha256"] = json!(crate::reference_runner::digest_file(
-            &req.out.join("semantic-inventory.json"),
-            512 * 1024 * 1024
-        )?);
-        Ok(summary)
+        summary["semantic_inventory_sha256"] =
+            json!(published.as_deref().expect("summary inventory pin"));
+        Ok((summary, published))
     } else {
-        Ok(result)
+        Ok((result, published))
     }
 }
 
