@@ -3,8 +3,8 @@
 On resume fetch origin main, read this file on origin/main, inspect active worktrees and all open TOMOAI PRs. Resume the earliest unchecked item or its existing branch. One open PR across the entire repository, including drafts. Use only benchmarks/cad2bim-eval and tools/cad2bim-harness. Keep generated IFC, DXF, answers and private reports outside Git. Run node tools/check-handoff.mjs and the relevant tests before each commit. Record the base, measurements, PR and remaining limits here.
 
 - [x] E1 · Independent IFC reader, eight-class spatial scores and validation. Base `fa03107aab576fad169c22557a126543920467e5`. [PR 214](https://github.com/mikidaren/TOMOAI/pull/214). Local handoff, Ruff and 17 tests passed. See [commands and scoring policy](README.md).
-- [ ] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
-- [ ] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
+- [x] E2a · Generate ten deterministic pairs of architectural and structural DXF drawings, instructions and eight-class IFC4. Cover rotated/mirrored broken grids and cumulative spans, negative and split datums with finish offsets, parallel and corner windows, schedules, curtain walls, stair and rail configurations, sloped roofs, inclined members, perforated slabs, foundations and dirty nested blocks.
+- [x] E2b · Exercise the ten sets against E1 and existing read-only native DXF and IFC CLI contracts. Include opt-in 40 MB / 5,000+ element generation. Record actual CLI versions and counts.
 - [ ] E3 · Offline runner, process isolation, limits, resumption, repeatability, lint, flat ZIP and independent verification. Require evidence of network isolation before claiming disconnected operation.
 - [ ] E4 · Rigid and mirror residuals, storey Z medians, semantic confusion, plan FP/FN maps, regression comparisons, offline HTML and Markdown. Inject five known faults.
 - [ ] E5 · Read-only evidence extractor and six construction knowledge contracts. Record precision, recall, elapsed time, sidecar hashes, micrometre ranges and contacts.
@@ -36,4 +36,10 @@ Separate geometry-only stress run with 10,000 disjoint 4 × 0.2 × 0.3 m beams t
 python -c "from test_geometry import box; from geometry import score_geometry; m={'Beam':[box(x=i%100*5000,y=i//100*1000) for i in range(10000)]}; print(score_geometry(m,m)['Beam'])"
 ```
 
-Next entry after E1 merge is E2a. Reuse synthetic.py for valid STEP construction and keep the stress families independent of the planner. Do not report native lint, drawing ingestion or disconnected validation until exercised.
+## E2 evidence
+
+Base `e075fe2c62ba10093a8f1812f05e90b65bcb05cd`. [PR 215](https://github.com/mikidaren/TOMOAI/pull/215). [Generation and native checks](STRESS.md). CLI SHA-256 `cbea8fda2a455c8da26e501c3924ef34882b9ae620ecae34f57db617c7aaca6a`. The executable does not report --version. Windows local gates used the E1 environment and TOMO3D_CLI. All ten original IFC4 references passed separate EXPRESS checks, native lint verified with zero issues and E1 self-score 100.00 with eight nonempty classes. Twenty DXF inspections agreed with exact eligible counts, 5,700 curves in total. All 28 tests passed, including native readback.
+
+The optional 120-storey family generated 6,240 net solids. A first 250 mm square grid exceeded the exact reader budget. The delivered 300 × 250 field with split edge bays uses no padding, 45,585,957 bytes and 353,160 curves in architecture, 43,112,482 bytes and 351,836 curves in structure. The large reference also passed native lint and E1 with 100.00. These are ingestion tests, not model reconstruction scores.
+
+Next entry is E3. Probe the offline subcommand with `tomoai cad2bim --help`, require provider_calls=0 and verify isolation separately. Read only drawings and instructions during reconstruction. Never feed the reference into the model.
