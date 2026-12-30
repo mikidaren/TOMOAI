@@ -277,7 +277,7 @@ fn parse_instruction(text: &str) -> Value {
     // numerical coordinate in the drawing. Keep this distinct from a
     // measured source origin; geometry must witness the intersection.
     let named_origin_zh = rx(
-        r"(?i)([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:与|和|及)\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:交点|交叉点)\s*(?:为|作为|是)\s*(?:平面|模型|坐标)?原点",
+        r"(?i)([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:与|和|及)\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*轴\s*(?:的\s*)?(?:交点|交叉点)\s*(?:为|作为|是)\s*(?:平面|模型|坐标)?原点",
     );
     let named_origin_en = rx(
         r"(?i)(?:intersection\s+of\s+)?(?:axis\s+)([A-Za-z0-9][A-Za-z0-9_.-]*)\s+(?:and|with)\s+axis\s+([A-Za-z0-9][A-Za-z0-9_.-]*)\s*(?:intersection\s*)?(?:as|is|at)\s+(?:the\s+)?(?:plan(?:ar)?\s+|model\s+)?origin",
@@ -404,10 +404,10 @@ fn parse_instruction(text: &str) -> Value {
     // Explicit drawing zero tied to the project Z=0 is an owner datum,
     // not a claim that structural levels equal architectural finish.
     let zero_zh = rx(&format!(
-        r"(?i)({floor})\s*(?:建筑)?完成面\s*(?:±|\+/-)?({num})\s*(?:为|作为|是)\s*Z\s*=\s*0(?:\.0+)?\b"
+        r"(?i)({floor})\s*(?:建筑)?完成面\s*(?:±|\+/-)?({num})\s*(?:为|作为|是|对应(?:于)?)\s*Z\s*=\s*0(?:\.0+)?\b"
     ));
     let zero_en = rx(&format!(
-        r"(?i)(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)?)\s+(?:floor\s+)?(?:architectural\s+)?finished\s+(?:floor\s+)?(?:elevation|level|datum)\s*(?:±|\+/-)?({num})\s*(?:as|is|at)\s*Z\s*=\s*0(?:\.0+)?\b"
+        r"(?i)(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)?)\s+(?:floor\s+)?(?:architectural\s+)?finished\s+(?:floor\s+)?(?:elevation|level|datum)\s*(?:±|\+/-)?({num})\s*(?:as|is|at|corresponds?\s+to|maps?\s+to)\s*Z\s*=\s*0(?:\.0+)?\b"
     ));
     for c in zero_zh
         .captures_iter(text)
@@ -543,6 +543,54 @@ mod input_unit_tests {
 #[cfg(test)]
 mod axis_span_chain_tests {
     use super::*;
+    #[test]
+    fn named_axis_intersection_and_corresponding_owner_zero_are_authored_datums() {
+        let zh = parse_instruction(
+            "以入口层平面 K 轴与 P 轴的交点为模型原点。首层建筑完成面 ±0.000 对应 Z = 0。",
+        );
+        assert_eq!(
+            zh["named_axis_origin_candidates"][0]["labels"],
+            json!(["K", "P"])
+        );
+        assert_eq!(zh["finished_level_elevations"][0]["elevation_m"], 0.0);
+        assert_eq!(
+            zh["finished_level_elevations"][0]["basis"],
+            "owner_finished_floor_instruction"
+        );
+        assert_eq!(zh["measurement_verified"], false);
+        let en = parse_instruction(
+            "First floor finished elevation 0.000 corresponds to Z = 0.
+Ground floor finished elevation 0.000 maps to Z = 0.",
+        );
+        assert_eq!(en["finished_level_elevations"].as_array().unwrap().len(), 2);
+        assert!(parse_instruction("首层建筑完成面 +2.000 对应 Z = 0。 ")
+            ["finished_level_elevations"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
+    #[test]
+    #[ignore = "actual retained owner instruction only; no DXF read or model"]
+    fn actual_retained_owner_corresponding_zero_and_axis_origin() {
+        let p = PathBuf::from(std::env::var_os("TOMOAI_ACTUAL_OWNER_DATUM_INSTRUCTION").unwrap());
+        let pin = std::env::var("TOMOAI_ACTUAL_OWNER_DATUM_SHA").unwrap();
+        assert_eq!(digest_file(&p, u64::MAX).unwrap(), pin);
+        let actual = parse_instruction(&fs::read_to_string(&p).unwrap());
+        assert_eq!(
+            actual["named_axis_origin_candidates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(actual["finished_level_elevations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["elevation_m"] == 0.0));
+        assert_eq!(actual["measurement_verified"], false);
+        assert_eq!(digest_file(&p, u64::MAX).unwrap(), pin);
+    }
     #[test]
     fn unique_same_paragraph_axis_span_chain_is_evidence_not_guess() {
         let text =
