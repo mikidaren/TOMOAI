@@ -269,6 +269,7 @@ mod tests {
     #[test]
     fn original_c4_and_variants() {
         proposal(C4, [600., 0., 0.]);
+        proposal("移动选中柱沿世界+X方向600厘米", [6000., 0., 0.]);
         proposal("请把所选柱沿世界负Y方向平移零点六米。", [0., -600., 0.]);
         proposal(
             "Move the selected column by 0.6 metres along world positive X.",
@@ -323,7 +324,6 @@ mod tests {
             "不要移动选中柱沿世界+X方向600毫米",
             "Move selected column to world +X 600 mm",
             "Move selected column by 600 mm along world +X unless locked",
-            "移动选中柱沿世界+X方向600厘米",
         ] {
             assert!(!matches!(plan_move(s), MovePlan::Proposal { .. }), "{s}");
         }
