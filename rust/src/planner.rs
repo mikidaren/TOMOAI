@@ -17,7 +17,8 @@ macro_rules! re {
 }
 const MAX_INPUT: usize = 2048;
 const NUMBER: &str = r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)";
-const LENGTH_UNIT: &str = r"(?:毫米|公厘|米|millimet(?:er|re)s?|met(?:er|re)s?|mm|m)";
+pub(crate) const LENGTH_UNIT: &str =
+    r"(?:毫米|公厘|厘米|米|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|mm|cm|m)";
 const COUNT_UNIT: &str =
     r"(?:根|个|件|份|柱|copies|columns?|pillars?|posts?|instances?|objects?|bodies|units?)";
 
@@ -138,7 +139,7 @@ pub(crate) fn normalize_width(input: &str) -> String {
         .collect()
 }
 pub(crate) fn normalize(input: &str) -> String {
-    let replaced=re!(r"([零〇一二两三四五六七八九十百千]+(?:点[零〇一二两三四五六七八九]+)?)(\s*(?:毫米|公厘|米|根|个|件|份))")
+    let replaced=re!(r"([零〇一二两三四五六七八九十百千]+(?:点[零〇一二两三四五六七八九]+)?)(\s*(?:毫米|公厘|厘米|米|根|个|件|份))")
         .replace_all(input,|c:&Captures<'_>|{
             chinese_number(&c[1]).map(|x|x+&c[2]).unwrap_or_else(||c[0].to_owned())
         });
@@ -160,8 +161,14 @@ pub(crate) fn to_mm(number: &str, unit: &str) -> Option<f64> {
     if raw.is_empty() || raw.trim_end_matches('0').len() > 15 {
         return None;
     }
-    let metres = matches!(unit, "米" | "m") || unit.starts_with("met");
-    let places = b.len() as i32 - if metres { 3 } else { 0 };
+    let shift = if matches!(unit, "米" | "m") || unit.starts_with("met") {
+        3
+    } else if matches!(unit, "厘米" | "cm") || unit.starts_with("centimet") {
+        1
+    } else {
+        0
+    };
+    let places = b.len() as i32 - shift;
     let v = format!("{raw}e{}", -places).parse::<f64>().ok()?;
     (v.is_finite() && v > 0. && v <= MAX_SAFE_INTEGER as f64).then_some(v)
 }
@@ -261,7 +268,7 @@ pub fn plan(input: &str) -> LocalPlan {
     }
     let step = if let Some((n, u)) = lengths.first() {
         let Some(s) = to_mm(n, u) else {
-            return invalid("间距必须是可表示的正数米或毫米值。");
+            return invalid("间距必须为可表示的正数，单位为米、厘米或毫米。");
         };
         Some(s)
     } else {
@@ -339,7 +346,7 @@ pub fn plan(input: &str) -> LocalPlan {
     }
     if !step_cue || step.is_none() {
         fields.push("step".into());
-        questions.push("中心间距及米/毫米单位");
+        questions.push("中心间距及米/厘米/毫米单位");
     }
     if counts.is_empty() {
         fields.push("count".into());

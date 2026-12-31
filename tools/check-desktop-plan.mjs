@@ -76,6 +76,11 @@ for(const [id,step,total,last] of [["C1",8000,8,56],["C2",6000,8,42],["C3",-7500
 const m=sessionPair(sessionRequest("C4"));assert.equal(m.kind,"host_preview_required");assert.equal(m.intent.operation,"move");assert.deepEqual(m.summary.displacementM,[.6,0,0]);assert.equal(m.summary.updatedCount,1);assert.equal(m.summary.newCount,0);
 assert.equal(m.summary.nativeBinding.command,"move_mm");assert.deepEqual(m.summary.nativeBinding.world_displacement_mm,[600,0,0]);const oldMove=sessionRequest("C4");oldMove.capability.operations=["move"];assert.equal(sessionPair(oldMove).fault.code,"unsupported");
 assert.equal(sessionPair(sessionRequest("N1")).kind,"clarification_required");
+const metricMove=sessionRequest("C4");metricMove.input="将选中的柱沿世界 +X 方向移动六十厘米";
+assert.deepEqual(sessionPair(metricMove),m);
+const metricArray=sessionRequest("C1"),metreArray=sessionPair(metricArray);
+metricArray.input="将选中的柱沿世界 +X 方向等距排列，中心距800cm，含原柱共8根";
+assert.deepEqual(sessionPair(metricArray),metreArray);
 const n2=sessionPair(sessionRequest("N2"));assert.equal(n2.kind,"refused");assert.equal(n2.fault.code,"limit_exceeded");
 for(const [mutate,code] of [
  [q=>q.snapshot.selectionCount=0,"selection_required"],
@@ -95,6 +100,8 @@ const b=sessionPair(box);assert.equal(b.kind,"host_preview_required");assert.dee
 const noBox=structuredClone(box);noBox.capability.operations=[];assert.equal(sessionPair(noBox).fault.code,"unsupported");
 const window=sessionRequest("C1");window.input="在选中的墙上开窗洞，左距900mm，底距1200mm，宽1500mm，高1500mm";window.capability.operations=["cut_planar_wall_opening_mm"];
 const w=sessionPair(window);assert.equal(w.kind,"host_preview_required");assert.deepEqual(w.intent,{operation:"create_planar_wall_opening_mm",schema:"tomoai.intent/1",source:"single_selected_wall",frame:"host_selected_entry_face_left_bottom",left_mm:900,bottom_mm:1200,width_mm:1500,height_mm:1500});
+const metricWindow=structuredClone(window);metricWindow.input="给现有墙开窗洞：左距 .9m、底距 120 厘米、宽度：1.500m、高度=1500 毫米。";
+assert.deepEqual(sessionPair(metricWindow),w);
 const noWindow=structuredClone(window);noWindow.capability.operations=["move_opening"];assert.equal(sessionPair(noWindow).fault.code,"unsupported");
 const noWall=structuredClone(window);noWall.snapshot.selectionCount=0;assert.deepEqual(sessionPair(noWall).fields,["wall_selection"]);
 const noDimensions=structuredClone(window);noDimensions.input="在选中的墙上开窗洞";assert.deepEqual(sessionPair(noDimensions).fields,["left_mm"]);
