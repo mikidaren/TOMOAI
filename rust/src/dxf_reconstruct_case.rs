@@ -150,6 +150,9 @@ impl Run {
                 self.collect_design_notices(id, &receipt);
                 self.rows.push(row);
                 self.reused += 1;
+                // A verified retained receipt reaches the same pause boundary
+                // as a newly completed stage; a replay must not advance it.
+                self.paused = self.stop_after.as_deref() == Some(id);
                 return Ok(Some((receipt, artifact)));
             }
             self.rows.push(row);
@@ -1318,6 +1321,65 @@ mod source_family_case_tests {
 #[cfg(test)]
 mod in_process_stage_receipt_tests {
     use super::*;
+
+    #[test]
+    fn replaying_a_pause_at_a_committed_stage_does_not_run_the_next_stage() {
+        let root = std::env::temp_dir().join(format!(
+            "tomoai-case-pause-replay-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let make_run = |stop_after| Run {
+            root: root.clone(),
+            rows: vec![],
+            design_confirmation_notices: vec![],
+            source_resolution_mode:
+                crate::source_resolution_policy::SourceResolutionMode::StrictReview,
+            source_assumptions: vec![],
+            registration_selection: None,
+            reused: 0,
+            stop_after,
+            paused: false,
+            native: PathBuf::new(),
+            native_sha: String::new(),
+        };
+        let complete = |dir: &Path| {
+            let value = json!({"state":"source_ready","native_geometry_written":false});
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("result.json"), raw(&value)?).unwrap();
+            Ok(value)
+        };
+        let mut initial = make_run(Some("sources".into()));
+        let (_, source_path) = initial
+            .step("sources", "result.json", complete)
+            .unwrap()
+            .unwrap();
+        assert!(initial.paused);
+        let source_bytes = fs::read(source_path).unwrap();
+        let mut replay = make_run(Some("sources".into()));
+        let (_, retained_source) = replay
+            .step("sources", "result.json", |_| {
+                panic!("do not repeat source work")
+            })
+            .unwrap()
+            .unwrap();
+        let skipped = replay
+            .step("registration", "result.json", complete)
+            .unwrap();
+        let leaked_stage = root.join("registration.json").exists();
+        let summary = replay.finish(None, None).unwrap();
+        assert_eq!(fs::read(retained_source).unwrap(), source_bytes);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(summary["state"], "case_paused_at_completed_stage");
+        assert_eq!(summary["reused_stage_count"], 1);
+        assert!(skipped.is_none());
+        assert!(!leaked_stage, "a pause replay launched a new stage");
+    }
+
     #[test]
     fn producer_receipt_pin_is_recorded_and_resume_rechecks_actual_bytes() {
         let root = std::env::temp_dir().join(format!(

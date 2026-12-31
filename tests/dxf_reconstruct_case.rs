@@ -241,6 +241,18 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
             initial["state"], "case_paused_at_completed_stage",
             "{initial}"
         );
+        let pipeline = root.join("pipeline");
+        let source_bytes = fs::read(pipeline.join("sources/result.json")).unwrap();
+        let replay = launch(&req);
+        assert_eq!(replay["state"], "case_paused_at_completed_stage");
+        assert_eq!(replay["reused_stage_count"], 1);
+        assert_eq!(replay["stages"], initial["stages"]);
+        assert!(!pipeline.join("registration.json").exists());
+        assert_eq!(
+            fs::read(pipeline.join("sources/result.json")).unwrap(),
+            source_bytes,
+            "replaying a pause must not rerun the source carrier"
+        );
     }
     req.as_object_mut().unwrap().remove("stop_after_stage");
     if root.join("pipeline/ifc.json").is_file() {
