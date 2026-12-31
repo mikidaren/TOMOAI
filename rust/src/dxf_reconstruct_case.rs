@@ -496,6 +496,20 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
     if run.paused {
         return run.finish(None, None);
     }
+    let registration_from_sources = src["registration_state"] == "nominal_candidates_ready";
+    if registration_from_sources {
+        if supplied_selection.is_some() || supplied_successor.is_some() {
+            return Err(bad(
+                "registration already accepted; no replacement selection",
+            ));
+        }
+        // Source preparation can complete registration itself. This is the
+        // same requested boundary as a separate registration stage.
+        if run.stop_after.as_deref() == Some("registration") {
+            run.paused = true;
+            return run.finish(None, None);
+        }
+    }
     let st = src["inventory_pins"]
         .as_array()
         .and_then(|rows| rows.iter().find(|x| x["source_id"] == "structural"))
@@ -512,12 +526,7 @@ pub fn run_reconstructed_case_request(bytes: &[u8]) -> Result<Value> {
         (p, pin)
     };
     let table_sha = table_sha_owned.as_str();
-    let (reg, reg_result) = if src["registration_state"] == "nominal_candidates_ready" {
-        if supplied_selection.is_some() || supplied_successor.is_some() {
-            return Err(bad(
-                "registration already accepted; no replacement selection",
-            ));
-        }
+    let (reg, reg_result) = if registration_from_sources {
         (src.clone(), src_path.clone())
     } else {
         let Some((reg,reg_result))=run.step("registration","result.json",|out|crate::dxf_case_pipeline::resume_case_registration(&raw(&json!({"case_result":src_path,"case_result_sha256":pin(&src_path)?,"native":native,"native_sha256":sha,"out":out,"axis_match_tolerance_mm":tol,"source_resolution_mode":mode}))?))? else{return run.finish(None,None)};
