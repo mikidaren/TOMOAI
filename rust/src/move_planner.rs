@@ -2,7 +2,7 @@
 //! host, grant confirmation, or authorize moving a subobject.
 use crate::{
     move_contract::{validate_move, MoveIntent},
-    planner::{normalize, normalize_width, to_mm},
+    planner::{normalize, normalize_width, to_mm, LENGTH_UNIT},
     types::ErrorCode,
 };
 use regex::{Captures, Regex};
@@ -11,7 +11,6 @@ use std::sync::OnceLock;
 
 const MAX_INPUT: usize = 2048;
 const NUMBER: &str = r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)";
-const LENGTH_UNIT: &str = r"(?:毫米|公厘|米|millimet(?:er|re)s?|met(?:er|re)s?|mm|m)";
 macro_rules! re {
     ($p:expr) => {{
         static RX: OnceLock<Regex> = OnceLock::new();
@@ -222,8 +221,9 @@ pub fn plan_move(input: &str) -> MovePlan {
     if !fields.is_empty() {
         return MovePlan::Clarify {
             fields,
-            message: "请明确单个已选实体、有符号世界轴向（如世界 +X）、相对距离及米/毫米单位。"
-                .into(),
+            message:
+                "请明确单个已选实体、有符号世界轴向（如世界 +X）、相对距离及米/厘米/毫米单位。"
+                    .into(),
             model_calls: 0,
         };
     }
@@ -269,6 +269,7 @@ mod tests {
     #[test]
     fn original_c4_and_variants() {
         proposal(C4, [600., 0., 0.]);
+        proposal("移动选中柱沿世界+X方向600厘米", [6000., 0., 0.]);
         proposal("请把所选柱沿世界负Y方向平移零点六米。", [0., -600., 0.]);
         proposal(
             "Move the selected column by 0.6 metres along world positive X.",
@@ -323,7 +324,6 @@ mod tests {
             "不要移动选中柱沿世界+X方向600毫米",
             "Move selected column to world +X 600 mm",
             "Move selected column by 600 mm along world +X unless locked",
-            "移动选中柱沿世界+X方向600厘米",
         ] {
             assert!(!matches!(plan_move(s), MovePlan::Proposal { .. }), "{s}");
         }

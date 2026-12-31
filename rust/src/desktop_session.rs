@@ -166,6 +166,53 @@ fn box_admission(r: &Request, w: f64, d: f64, h: f64) -> Result<Value> {
     )
 }
 
+/// Convert a decimal length to integer millimetres without floating-point
+/// rounding. The native opening command does not accept submillimetres.
+fn opening_length_mm(value: &str) -> Option<i64> {
+    let (number, places) = [
+        ("毫米", 0_usize),
+        ("mm", 0),
+        ("厘米", 1),
+        ("cm", 1),
+        ("米", 3),
+        ("m", 3),
+    ]
+    .into_iter()
+    .find_map(|(unit, places)| value.strip_suffix(unit).map(|n| (n.trim(), places)))?;
+    let negative = number.starts_with('-');
+    let number = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    if number.is_empty()
+        || (number.contains('.') && fraction.is_empty())
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let fraction = fraction.trim_end_matches('0');
+    let remaining = places.checked_sub(fraction.len())?;
+    let whole: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let fraction: i64 = if fraction.is_empty() {
+        0
+    } else {
+        fraction.parse().ok()?
+    };
+    let mm = whole
+        .checked_mul(10_i64.pow(places as u32))?
+        .checked_add(fraction * 10_i64.pow(remaining as u32))?;
+    if negative {
+        mm.checked_neg()
+    } else {
+        Some(mm)
+    }
+}
+
 fn opening_proposal(r: &Request) -> Option<Value> {
     let normalized = crate::planner::normalize_width(&r.input);
     let t = normalized.trim().trim_end_matches(['。', '.', '!', '！']);
@@ -206,31 +253,34 @@ fn opening_proposal(r: &Request) -> Option<Value> {
         ));
     }
     let mut dims = [None::<i64>; 4];
-    let labels = ["左距", "底距", "宽", "高"];
+    let labels = [
+        ("左距", 0),
+        ("底距", 1),
+        ("宽度", 2),
+        ("宽", 2),
+        ("高度", 3),
+        ("高", 3),
+    ];
     let tail = tail
         .trim()
-        .trim_start_matches(['，', ',', '：', ':'])
+        .trim_start_matches(['，', ',', '：', ':', '、'])
         .trim();
     if !tail.is_empty() {
-        for item in tail.split(['，', ',', '；', ';']).map(str::trim) {
+        for item in tail.split(['，', ',', '；', ';', '、']).map(str::trim) {
             let Some((i, v)) = labels
                 .iter()
-                .enumerate()
-                .find_map(|(i, p)| item.strip_prefix(*p).map(|v| (i, v.trim())))
+                .find_map(|&(label, i)| item.strip_prefix(label).map(|v| (i, v.trim())))
             else {
                 return Some(clarify(
                     "opening_dimensions",
-                    "请按左距、底距、宽、高填写明确毫米数，不附加其他编辑。",
+                    "请按左距、底距、宽、高填写尺寸和单位，不附加其他编辑。",
                 ));
             };
-            let n = v
-                .strip_suffix("mm")
-                .or_else(|| v.strip_suffix("毫米"))
-                .and_then(|s| s.trim().parse::<i64>().ok());
+            let n = opening_length_mm(v.strip_prefix([':', '=']).unwrap_or(v).trim());
             if dims[i].is_some() || n.is_none() {
                 return Some(clarify(
                     "opening_dimensions",
-                    "每项尺寸只填写一次，明确单位毫米。",
+                    "每项尺寸只填一次，用米、厘米或毫米，换算后须为整毫米。",
                 ));
             }
             dims[i] = n;

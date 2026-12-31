@@ -177,3 +177,78 @@ fn desktop_move_mm_and_actionable_selection_context() {
     assert!(!p["fields"].as_array().unwrap().is_empty());
     assert_eq!(p["next_action"], "resubmit_complete_request");
 }
+
+#[test]
+fn window_dimensions_accept_equivalent_architectural_metric_units() {
+    let mut q = request("C1");
+    q["capability"]["operations"] = json!(["cut_planar_wall_opening_mm"]);
+    q["input"] = json!("在选中的墙上开窗洞，左距900mm，底距1200mm，宽1500mm，高1500mm");
+    let canonical = cli(&q)["proposal"].clone();
+    assert_eq!(canonical["kind"], "host_preview_required");
+
+    for prompt in [
+        "在选中的墙上开窗洞，左距0.9米，底距120厘米，宽1.5m，高1500毫米",
+        "给现有墙开窗洞：左距 .9m、底距 1.2000m、宽度：150 cm、高度=1.5米。",
+        "给现有墙开窗洞：左距９０ＣＭ；底距１．２ｍ；宽１５００．０毫米；高１５０厘米",
+    ] {
+        q["input"] = json!(prompt);
+        assert_eq!(cli(&q)["proposal"], canonical, "{prompt}");
+    }
+
+    for prompt in [
+        "在选中的墙上开窗洞，左距0.9001米，底距1.2米，宽1.5米，高1.5米",
+        "在选中的墙上开窗洞，左距0.9，底距1.2米，宽1.5米，高1.5米",
+        "在选中的墙上开窗洞，左距0.9米，底距1.2米，宽1.5米，高1.5米、再移动墙",
+    ] {
+        q["input"] = json!(prompt);
+        assert_eq!(
+            cli(&q)["proposal"]["kind"],
+            "clarification_required",
+            "{prompt}"
+        );
+    }
+
+    q["input"] = json!("在选中的墙上开窗洞，左距0.9米，底距120厘米，宽1.5m，高1500毫米");
+    q["capability"]["writeAuthorized"] = json!(false);
+    assert_eq!(cli(&q)["proposal"]["fault"]["code"], "write_not_authorized");
+}
+
+#[test]
+fn move_and_array_resolve_centimetres_to_the_same_exact_proposals() {
+    for (case, expected_operation, prompts) in [
+        (
+            "C4",
+            "move",
+            [
+                "将选中的柱沿世界 +X 方向移动60cm",
+                "将选中的柱沿世界 +X 方向移动六十厘米",
+                "Move selected column along world +X by 60 centimetres",
+            ],
+        ),
+        (
+            "C1",
+            "array_linear",
+            [
+                "将选中的柱沿世界 +X 方向等距排列，中心距800厘米，含原柱共8根",
+                "将选中的柱沿世界 +X 方向等距排列，中心距八百厘米，含原柱共八根",
+                "将选中的柱沿世界 +X 方向等距排列，中心距800cm，含原柱共8根",
+            ],
+        ),
+    ] {
+        let mut q = request(case);
+        let canonical = cli(&q)["proposal"].clone();
+        assert_eq!(canonical["kind"], "host_preview_required");
+        assert_eq!(canonical["intent"]["operation"], expected_operation);
+        for prompt in prompts {
+            q["input"] = json!(prompt);
+            assert_eq!(cli(&q)["proposal"], canonical, "{prompt}");
+        }
+    }
+
+    let mut fractional = request("C4");
+    fractional["input"] = json!("将选中的柱沿世界 +X 方向移动600.5mm");
+    let canonical = cli(&fractional)["proposal"].clone();
+    assert_eq!(canonical["summary"]["nativeBinding"]["command"], "move");
+    fractional["input"] = json!("将选中的柱沿世界 +X 方向移动60.05cm");
+    assert_eq!(cli(&fractional)["proposal"], canonical);
+}
