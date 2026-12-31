@@ -253,6 +253,17 @@ First floor plan. Ground finished floor elevation: 0 m.").unwrap();
             source_bytes,
             "replaying a pause must not rerun the source carrier"
         );
+        let source_result: Value = serde_json::from_slice(&source_bytes).unwrap();
+        assert_eq!(
+            source_result["registration_state"],
+            "nominal_candidates_ready"
+        );
+        req["stop_after_stage"] = json!("registration");
+        let registered = launch(&req);
+        assert_eq!(registered["state"], "case_paused_at_completed_stage");
+        assert_eq!(registered["stages"], initial["stages"]);
+        assert_eq!(registered["ifc_export_performed"], false);
+        assert!(!pipeline.join("vertical-plan.json").exists());
     }
     req.as_object_mut().unwrap().remove("stop_after_stage");
     if root.join("pipeline/ifc.json").is_file() {

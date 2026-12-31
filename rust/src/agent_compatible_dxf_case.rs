@@ -77,6 +77,23 @@ fn progress_key(current: &Value) -> String {
     )
 }
 
+fn needs_registration_visual_pause(current: &Value) -> bool {
+    current["state"] == "case_paused_at_completed_stage"
+        && current["registration_catalog"]["review"]["state"] != "nominal_candidates_ready"
+        && auto_source_args(current).is_none()
+        && current["case_summary"]["stages"]
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter().any(|r| r["stage"] == "sources")
+                    && !rows.iter().any(|r| {
+                        matches!(
+                            r["stage"].as_str(),
+                            Some("registration" | "registration-selection" | "vertical-plan")
+                        )
+                    })
+            })
+}
+
 #[derive(Default)]
 struct CaseProgressMemo {
     epoch: String,
@@ -511,23 +528,7 @@ impl CompatibleHost {
                             {
                                 Some("sources")
                             } else if arguments["operation"] == "continue"
-                                && current["state"] == "case_paused_at_completed_stage"
-                                && auto_source_args(&current).is_none()
-                                && current["case_summary"]["stages"].as_array().is_some_and(
-                                    |rows| {
-                                        rows.iter().any(|r| r["stage"] == "sources")
-                                            && !rows.iter().any(|r| {
-                                                matches!(
-                                                    r["stage"].as_str(),
-                                                    Some(
-                                                        "registration"
-                                                            | "registration-selection"
-                                                            | "vertical-plan"
-                                                    )
-                                                )
-                                            })
-                                    },
-                                )
+                                && needs_registration_visual_pause(&current)
                             {
                                 Some("registration")
                             } else {
@@ -677,6 +678,18 @@ fn wait_case(host: &mut CompatibleHost, deadline: Instant, progress: &mut impl F
 #[cfg(test)]
 mod stage_visual_tests {
     use super::*;
+
+    #[test]
+    fn automatic_continue_does_not_pause_again_after_embedded_registration() {
+        let mut current = json!({
+            "state":"case_paused_at_completed_stage",
+            "case_summary":{"stages":[{"stage":"sources","state":"completed"}]},
+            "registration_catalog":{"review":{"state":"unresolved_reference_scope"}}
+        });
+        assert!(needs_registration_visual_pause(&current));
+        current["registration_catalog"]["review"]["state"] = json!("nominal_candidates_ready");
+        assert!(!needs_registration_visual_pause(&current));
+    }
 
     #[test]
     fn only_unseen_bound_actionable_scope_is_automatic() {
