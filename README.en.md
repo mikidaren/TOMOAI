@@ -4,9 +4,9 @@
 
 **TOMOAI understands architectural intent. TOMO3D owns exact geometry and revision history. The architect decides what to apply.**
 
-A pure-Rust AI-native architectural planning and multi-agent modeling engine (`tomoai-core`) uniting natural-language intent, local DWG/DXF/PDF/photo evidence, 568 structured construction knowledge cards, 3 locked modeling skills, and Quick/Professional dual-agent supervision — delivering editable, traceable, 1-step-undoable native parametric proposals to [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) via typed MCP and `desktop-session/1`.
+A pure-Rust AI-native architectural planning and multi-agent modeling engine (`tomoai-core`) uniting natural-language intent, local DWG/DXF/PDF/photo evidence, 568 structured construction knowledge cards, 3 locked modeling skills, and Quick/Professional dual-agent supervision — delivering editable, traceable, 1-step-undoable native parametric proposals to [TOMO3D](https://github.com/mikidaren/TOMO3D) via typed MCP and `desktop-session/1`.
 
-[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D-0D0D0D)](https://github.com/mikidaren/OpenRhino-RS)
+[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D-0D0D0D)](https://github.com/mikidaren/TOMO3D)
 [![Core: Pure Rust](https://img.shields.io/badge/Core-Pure%20Rust%20(212%2B%20modules)-D92626)](rust/src/lib.rs)
 [![Architecture v0.4](https://img.shields.io/badge/Architecture-v0.4-444444)](ARCHITECTURE.md)
 [![Knowledge Base](https://img.shields.io/badge/Knowledge-568%20Cards%20%C2%B7%203%20Skills-444444)](docs/KNOWLEDGE-CAD-ASSET-CONTRACT.md)
@@ -14,7 +14,7 @@ A pure-Rust AI-native architectural planning and multi-agent modeling engine (`t
 
 ---
 
-Current Rust core version: `0.1.1` · [Changelog](CHANGELOG.md). Architecture and package versions are independent.
+Current Rust core version: `0.1.2` · [Changelog](CHANGELOG.md). Architecture and package versions are independent.
 
 ## System Architecture (v0.4 · 15-Node Closed Loop)
 
@@ -225,5 +225,5 @@ TOMOAI/
 
 ## Companion Repository
 
-- **Host & Exact Geometry Kernel**: [mikidaren/OpenRhino-RS (TOMO3D)](https://github.com/mikidaren/OpenRhino-RS) — Pure-Rust exact B-Rep kernel (`tomo.brep/2`), Tauri desktop app, and Web Studio.
+- **Host & Exact Geometry Kernel**: [mikidaren/TOMO3D (TOMO3D)](https://github.com/mikidaren/TOMO3D) — Pure-Rust exact B-Rep kernel (`tomo.brep/2`), Tauri desktop app, and Web Studio.
 - **Note on `src/` & `tests/*.test.ts`**: Retained only as historical M0 behavior references and WASM host-readback fixtures. All production AI code lives in `rust/`.

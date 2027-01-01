@@ -4,9 +4,9 @@
 
 **TOMOAI 理解建筑设计意图，TOMO3D 持有精确几何与修订历史，建筑师决定是否采纳。**
 
-纯 Rust AI 原生建筑规划与多代理建模引擎（`tomoai-core`）：融合自然语言意图、DWG/DXF/PDF/实景照片多源证据、568 张本地构造知识卡、3 套建模 Skills 与 Quick/Professional 双代理独立监督，经受控 MCP 与 `desktop-session/1` 向 [TOMO3D](https://github.com/mikidaren/OpenRhino-RS) 输出可编辑、可追溯、可一次撤销的原生参数化提案。
+纯 Rust AI 原生建筑规划与多代理建模引擎（`tomoai-core`）：融合自然语言意图、DWG/DXF/PDF/实景照片多源证据、568 张本地构造知识卡、3 套建模 Skills 与 Quick/Professional 双代理独立监督，经受控 MCP 与 `desktop-session/1` 向 [TOMO3D](https://github.com/mikidaren/TOMO3D) 输出可编辑、可追溯、可一次撤销的原生参数化提案。
 
-[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D-0D0D0D)](https://github.com/mikidaren/OpenRhino-RS)
+[![Host: TOMO3D](https://img.shields.io/badge/Host-TOMO3D-0D0D0D)](https://github.com/mikidaren/TOMO3D)
 [![Core: Pure Rust](https://img.shields.io/badge/Core-Pure%20Rust%20(212%2B%20modules)-D92626)](rust/src/lib.rs)
 [![Architecture v0.4](https://img.shields.io/badge/Architecture-v0.4-444444)](ARCHITECTURE.md)
 [![Knowledge Base](https://img.shields.io/badge/Knowledge-568%20Cards%20%C2%B7%203%20Skills-444444)](docs/KNOWLEDGE-CAD-ASSET-CONTRACT.md)
@@ -14,7 +14,7 @@
 
 ---
 
-当前 Rust 核心版本：`0.1.1` · [更新日志](CHANGELOG.md)。架构版本与核心包版本独立。
+当前 Rust 核心版本：`0.1.2` · [更新日志](CHANGELOG.md)。架构版本与核心包版本独立。
 
 ## 系统架构（v0.4 · 15 节点闭环）
 
@@ -225,5 +225,5 @@ TOMOAI/
 
 ## 关联仓库
 
-- **宿主与精确几何内核**：[mikidaren/OpenRhino-RS (TOMO3D)](https://github.com/mikidaren/OpenRhino-RS) — 纯 Rust 精确 B-Rep 内核（`tomo.brep/2`）、Tauri 桌面端与在线 Web Studio。
+- **宿主与精确几何内核**：[mikidaren/TOMO3D (TOMO3D)](https://github.com/mikidaren/TOMO3D) — 纯 Rust 精确 B-Rep 内核（`tomo.brep/2`）、Tauri 桌面端与在线 Web Studio。
 - **关于 `src/` 与 `tests/*.test.ts`**：仅作为早期 M0 行为对照与真实 WASM 宿主回读夹具保留；全部生产 AI 能力均在 `rust/` 下演进。
