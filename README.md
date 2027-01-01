@@ -14,6 +14,8 @@
 
 ---
 
+当前 Rust 核心版本：`0.1.1` · [更新日志](CHANGELOG.md)。架构版本与核心包版本独立。
+
 ## 系统架构（v0.4 · 15 节点闭环）
 
 ![TOMOAI（图谋智能）系统架构图](docs/assets/architecture-zh.svg)
