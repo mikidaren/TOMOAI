@@ -1051,6 +1051,133 @@ pub(super) fn derive(
         );
         panels.push(Panel{rects:cells.clone(),thickness:thick,top_drop_mm,candidate:json!({"component_candidate_id":id,"semantic_candidates":["slab"],"geometry_basis":if footprint_ids.is_empty(){"source_support_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"}else{"source_2d_boundary_enclosed_panel_with_aligned_reinforcement_or_thickness_mark"},"source_segment_references":refs,"actual_support_component_ids":native_ids,"actual_source_2d_boundary_candidate_ids":footprint_ids,"actual_slab_field_labels":nearby.iter().map(|m|&m.row).collect::<Vec<_>>(),"nominal_panel_area_mm2":area.to_string(),"nominal_source_panel_cells_mm":cells,"actual_local_shaded_top_evidence":shade_evidence,"nominal_top_drop_mm":top_drop_mm,"unverified_hidden_opening_possible":true,"semantic_verified":false}),evidence:ev});
     }
+    // These finite source beam bands partition the planar slab search even
+    // when their beam depth has not yet been resolved into native material.
+    // A cast-in-place slab does not stop at such a bookkeeping boundary:
+    // retain its evidenced thickness across the shared length of two actual
+    // same-top panels. Do not infer the missing beam depth here.
+    if autonomous {
+        if let Some((thickness, default_evidence, _)) = &default {
+            let original = panels
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.top_drop_mm == 0 && p.thickness == *thickness)
+                .flat_map(|(i, p)| p.rects.iter().map(move |r| (i, *r)))
+                .collect::<Vec<_>>();
+            let mut occupied = panels
+                .iter()
+                .flat_map(|p| p.rects.iter())
+                .copied()
+                .collect::<Vec<_>>();
+            // Only actual full-depth top material is a reason to leave this
+            // part of the slab surface to the previously created component.
+            for c in components {
+                if c["class"] != "beam" && c["class"] != "column" {
+                    continue;
+                }
+                for q in c["actual_material_boxes_mm"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Ok(b) = serde_json::from_value::<[[i64; 3]; 2]>(q.clone()) {
+                        if b[0][2] <= target - thickness && b[1][2] >= target {
+                            occupied.push([[b[0][0], b[0][1]], [b[1][0], b[1][1]]]);
+                        }
+                    }
+                }
+            }
+            for (band, source) in actual_source_footprints {
+                if source["semantic_candidates"] != json!(["beam"])
+                    || source["source_span_pair_unambiguous"] != true
+                    || source["geometry_basis"] != "observed_width_parallel_source_edges"
+                {
+                    continue;
+                }
+                let widths = [band[1][0] - band[0][0], band[1][1] - band[0][1]];
+                if widths[0] == widths[1] {
+                    continue;
+                }
+                let k = usize::from(widths[1] < widths[0]);
+                let l = 1 - k;
+                for &(owner, a) in original.iter().filter(|(_, a)| a[1][k] == band[0][k]) {
+                    for &(other, b) in original.iter().filter(|(_, b)| b[0][k] == band[1][k]) {
+                        if owner == other {
+                            continue;
+                        }
+                        let mut strip = *band;
+                        strip[0][l] = strip[0][l].max(a[0][l]).max(b[0][l]);
+                        strip[1][l] = strip[1][l].min(a[1][l]).min(b[1][l]);
+                        if strip[0][l] >= strip[1][l]
+                            || marks.iter().any(|m| {
+                                in_rect(m.xy, strip)
+                                    && (m.local_exception
+                                        || m.thickness.is_some_and(|h| h != *thickness))
+                            })
+                        {
+                            continue;
+                        }
+                        let pieces = occupied
+                            .iter()
+                            .copied()
+                            .chain(exclusions.iter().map(|(r, _)| *r))
+                            .fold(vec![strip], |parts, cut| {
+                                parts
+                                    .into_iter()
+                                    .flat_map(|p| rect_difference(p, cut))
+                                    .collect::<Vec<_>>()
+                            });
+                        if pieces.is_empty() {
+                            continue;
+                        }
+                        let source_witness = json!({
+                            "actual_source_beam_boundary":source,
+                            "actual_adjacent_slab_candidate_ids":[panels[owner].candidate["component_candidate_id"],panels[other].candidate["component_candidate_id"]],
+                            "actual_default_slab":default_evidence,
+                            "nominal_continuous_top_cells_mm":pieces,
+                            "unresolved_beam_depth_not_inferred":true
+                        });
+                        let p = &mut panels[owner];
+                        p.rects.extend(pieces.iter().copied());
+                        occupied.extend(pieces);
+                        p.candidate["nominal_source_panel_cells_mm"] = json!(p.rects);
+                        let area = p
+                            .rects
+                            .iter()
+                            .map(|r| i128::from(r[1][0] - r[0][0]) * i128::from(r[1][1] - r[0][1]))
+                            .sum::<i128>();
+                        p.candidate["nominal_panel_area_mm2"] = json!(area.to_string());
+                        if !p.candidate["actual_continuous_slab_source_junctions"].is_array() {
+                            p.candidate["actual_continuous_slab_source_junctions"] = json!([]);
+                        }
+                        p.candidate["actual_continuous_slab_source_junctions"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(source_witness.clone());
+                        if !p.evidence["actual_continuous_slab_source_junctions"].is_array() {
+                            p.evidence["actual_continuous_slab_source_junctions"] = json!([]);
+                        }
+                        p.evidence["actual_continuous_slab_source_junctions"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(source_witness);
+                        if let Some(refs) = p.candidate["source_segment_references"].as_array_mut()
+                        {
+                            for r in source["source_segment_references"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                            {
+                                if !refs.contains(r) {
+                                    refs.push(r.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     (panels, pending)
 }
 #[cfg(test)]
@@ -1100,6 +1227,38 @@ mod tests {
         );
         assert_eq!(auto.len(), 1);
         assert_eq!(auto[0].thickness, 125);
+        // The same actual source geometry, with its documented global top
+        // and a single finite internal beam band, must not leave a slit in
+        // the cast slab merely because no native beam has been built yet.
+        let mut connected_inv = inv.clone();
+        connected_inv["native_label_evidence"]["labels"]
+            .as_array_mut()
+            .unwrap()
+            .push(label(
+                "Unless otherwise noted, slab top elevation H=0m",
+                "NOTES",
+                4.2,
+                1.7,
+            ));
+        let mut connected = supports.clone();
+        connected.retain(|(r, _)| *r != ring[1] && *r != ring[4]);
+        let band = [[1900, 0], [2100, 2000]];
+        connected.push((band, json!({"component_candidate_id":"internal-band","semantic_candidates":["beam"],"source_span_pair_unambiguous":true,"geometry_basis":"observed_width_parallel_source_edges","source_segment_references":[{"record":1},{"record":4}]})));
+        let (continuous, _) = derive(
+            &connected_inv,
+            &scope,
+            &map,
+            &[],
+            &[],
+            0,
+            &connected,
+            SourceResolutionMode::AutonomousComplete,
+        );
+        assert_eq!(continuous.len(), 2);
+        assert!(continuous
+            .iter()
+            .any(|p| p.rects.iter().any(|r| in_rect([2000., 1000.], *r))));
+        assert!(continuous.iter().all(|p| p.thickness == 125));
         assert_eq!(
             auto[0].evidence["source_assumption"]["measurement_verified"],
             false
