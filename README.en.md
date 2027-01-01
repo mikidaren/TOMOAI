@@ -14,6 +14,8 @@ A pure-Rust AI-native architectural planning and multi-agent modeling engine (`t
 
 ---
 
+Current Rust core version: `0.1.1` · [Changelog](CHANGELOG.md). Architecture and package versions are independent.
+
 ## System Architecture (v0.4 · 15-Node Closed Loop)
 
 ![TOMOAI System Architecture](docs/assets/architecture-en.svg)
