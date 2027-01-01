@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+#[path = "dxf_dimension_station_scopes.rs"]
+mod dimension_scopes;
 #[path = "dxf_disconnected_axis_frames.rs"]
 mod disconnected;
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -1219,7 +1221,13 @@ pub(super) fn find_scopes_with_native(
         }
     }
     if let Some(report) = native_report {
-        let relative = relative_native_scopes(report, records, curves, label_evidence, hints);
+        let mut relative = relative_native_scopes(report, records, curves, label_evidence, hints);
+        relative.extend(dimension_scopes::dimension_scopes(
+            report,
+            records,
+            label_evidence,
+            hints,
+        ));
         result["native_relative_chain_scope_count"] = json!(relative.len());
         result["sheet_grid_candidates"]
             .as_array_mut()
@@ -1752,6 +1760,7 @@ mod pregrid_actual_tests {
         let root = PathBuf::from(
             std::env::var_os("TOMOAI_ACTUAL_RETAINED_SOURCE_ROOT").expect("retained source root"),
         );
+        let mut chart_sets = Vec::new();
         for source in ["architectural", "structural"] {
             let folder = root.join(format!("{source}-inventory"));
             let mut inventory: Value = serde_json::from_reader(std::io::BufReader::new(
@@ -1786,13 +1795,19 @@ mod pregrid_actual_tests {
                 inventory["sheet_grid_scopes"]["source_anchor_hints"].clone(),
             )
             .ok();
-            let scopes = relative_native_scopes(
+            let mut scopes = relative_native_scopes(
                 report.get("report").unwrap_or(&report),
                 &mut records,
                 &curves,
                 &inventory["native_label_evidence"],
                 hints.as_ref(),
             );
+            scopes.extend(dimension_scopes::dimension_scopes(
+                report.get("report").unwrap_or(&report),
+                &records,
+                &inventory["native_label_evidence"],
+                hints.as_ref(),
+            ));
             let adaptive = scopes
                 .iter()
                 .filter(|s| s["source_grid_basis"] == "native_title_local_station_hypothesis")
@@ -1800,7 +1815,37 @@ mod pregrid_actual_tests {
             assert!(scopes.iter().all(|s| s["nominal_mapping"].is_null()
                 && s["relative_axis_chain_evidence"]["drawn_intersection_verified"] == false));
             println!("retained {source}: actual_relative_scopes={} adaptive_title_scopes={} source_sha256={}",scopes.len(),adaptive,inventory["source_sha256"]);
+            let mut station_scopes = scopes;
+            if source == "structural" {
+                station_scopes.extend(
+                    inventory["sheet_grid_scopes"]["sheet_grid_candidates"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|s| s["relative_axis_chain_evidence"].is_null())
+                        .cloned(),
+                );
+            }
+            chart_sets.push(crate::dxf_sheet_registration::retained_scope_station_sets(
+                &station_scopes,
+                &records,
+                &inventory["native_label_evidence"],
+                inventory["units"]["metres_per_source_unit"]
+                    .as_f64()
+                    .unwrap_or(0.),
+            ));
         }
+        let case_input: Value = serde_json::from_reader(std::io::BufReader::new(
+            fs::File::open(root.join("case-input").join("case-inputs.json")).unwrap(),
+        ))
+        .unwrap();
+        let ranking = crate::dxf_sheet_registration::actual_retained_owner_rank(
+            &chart_sets[0],
+            &chart_sets[1],
+            &case_input["owner_hints"],
+            0.001,
+        );
+        println!("actual_retained_owner_rank={}", ranking);
     }
     #[test]
     #[ignore = "independently authored generic mixed-layer axis DXF and actual pinned native CLI"]

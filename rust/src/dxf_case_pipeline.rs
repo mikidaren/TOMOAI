@@ -47,7 +47,7 @@ fn fault_value(f: Fault) -> Value {
 fn choose_reference_scope<'a>(scopes: &'a [Value], owner: &Value) -> (Option<&'a Value>, Value) {
     choose_reference_scope_mode(scopes, owner, SourceResolutionMode::StrictReview)
 }
-fn choose_reference_scope_mode<'a>(
+pub(crate) fn choose_reference_scope_mode<'a>(
     scopes: &'a [Value],
     owner: &Value,
     mode: SourceResolutionMode,
@@ -63,6 +63,9 @@ fn choose_reference_scope_mode<'a>(
         .collect::<Vec<_>>();
     let hint = &owner["reference_plan_hint"];
     let explicit_origin = owner["sheet_anchor_hints"]["source_origin_xy_m"].is_array();
+    let named_origin = owner["named_axis_origin_candidates"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
     let candidates = if explicit_origin { &exact } else { &eligible };
     let matches = candidates
         .iter()
@@ -103,36 +106,37 @@ fn choose_reference_scope_mode<'a>(
     } else {
         None
     };
-    let local_candidates = if mode.permits_autonomous_draft()
-        && !explicit_origin
-        && owner["named_axis_origin_candidates"]
-            .as_array()
-            .map_or(true, Vec::is_empty)
-        && matches.is_empty()
-    {
-        scopes
-            .iter()
-            .filter(|s| {
-                s["actual_axis_references"]
-                    .as_array()
-                    .is_some_and(|r| r.len() >= 4)
-                    && s["title_candidates"]
+    let local_candidates =
+        if mode.permits_autonomous_draft() && !explicit_origin && matches.is_empty() {
+            scopes
+                .iter()
+                .filter(|s| {
+                    (s["actual_axis_references"]
                         .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|t| {
-                            hint["level_key"].as_str().is_some_and(|key| {
-                                crate::dxf_case_input::actual_plan_title_matches(
-                                    t["raw_text"].as_str().unwrap_or(""),
-                                    key,
-                                )
+                        .is_some_and(|r| r.len() >= 4)
+                        || s["dimension_station_evidence"]["chart_stations"]
+                            .as_array()
+                            .is_some_and(|v| {
+                                v.len() == 2
+                                    && v.iter().all(|s| s.as_array().is_some_and(|r| r.len() >= 2))
+                            }))
+                        && s["title_candidates"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|t| {
+                                hint["level_key"].as_str().is_some_and(|key| {
+                                    crate::dxf_case_input::actual_plan_title_matches(
+                                        t["raw_text"].as_str().unwrap_or(""),
+                                        key,
+                                    )
+                                })
                             })
-                        })
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
     let (selected, basis) = if explicit_origin && exact.len() == 1 {
         (Some(exact[0]), "explicit_owner_origin")
     } else if matches.len() == 1 {
@@ -151,6 +155,8 @@ fn choose_reference_scope_mode<'a>(
             "autonomous_same_actual_title_same_nominal_frame_inference",
         )
     } else if local_candidates.len() == 1
+        && !named_origin
+        && !local_candidates[0]["dimension_station_evidence"].is_object()
         && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"].is_object()
         && !local_candidates[0]["relative_axis_chain_evidence"]["adaptive_title_region"]
             ["title_candidates"]
@@ -429,11 +435,11 @@ pub fn run_case_sources(value: Value) -> Result<Value> {
                 let reg_out = req.out.join("registration");
                 let compatible =
                     result["reference_selection"]["owner_compatible_scope_ids"].clone();
+                // An unresolved named origin is not proof that no plan is
+                // usable. Rank true source-relative charts; a uniquely supported
+                // local draft remains explicitly distinct from the named origin.
                 let can_admit = req.source_resolution_mode.permits_autonomous_draft()
-                    && input["owner_hints"]["sheet_anchor_hints"]["source_origin_xy_m"].is_null()
-                    && input["owner_hints"]["named_axis_origin_candidates"]
-                        .as_array()
-                        .map_or(true, Vec::is_empty);
+                    && input["owner_hints"]["sheet_anchor_hints"]["source_origin_xy_m"].is_null();
                 let reg_req = json!({"schema":"tomoai.dxf-sheet-registration-request/1","native":req.native,"native_sha256":req.native_sha256,"out":reg_out,"reference_source_id":"architectural","reference_scope_id":null,"sources":pins,"axis_match_tolerance_mm":req.axis_match_tolerance_mm,"allow_local_nominal_reference":can_admit,"reference_hypotheses":ids,"owner_compatible_hypotheses":compatible});
                 match crate::dxf_sheet_registration::run_registration_request(&raw(&reg_req)?) {
                     Ok(reg) => {
@@ -711,6 +717,23 @@ pub fn resume_case_registration(bytes: &[u8]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_origin_retains_relative_owner_plan_for_independent_ranking() {
+        let scope = json!({"sheet_grid_candidate_id":"actual-source-chart",
+            "nominal_mapping":null,"title_candidates":[{"raw_text":"FIRST FLOOR PLAN"}],
+            "dimension_station_evidence":{"chart_stations":[[0.,3.2],[0.,6.4]]}});
+        let owner = json!({"reference_plan_hint":{"level_key":"floor_1"},
+            "sheet_anchor_hints":{},"named_axis_origin_candidates":[{"labels":["1","A"]}]});
+        let scopes = [scope];
+        let (selected, evidence) =
+            choose_reference_scope_mode(&scopes, &owner, SourceResolutionMode::AutonomousComplete);
+        assert!(selected.is_none(), "ranking and origin remain unresolved");
+        assert_eq!(
+            evidence["owner_compatible_scope_ids"],
+            json!(["actual-source-chart"])
+        );
+        assert!(choose_reference_scope(&scopes, &owner).0.is_none());
+    }
     #[test]
     #[ignore = "requires a retained actual owner source result"]
     fn actual_shared_reference_title_resolution() {
